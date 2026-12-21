@@ -114,7 +114,7 @@ Canonical run of `make demo` from a clean clone, 2026-12-21, followed by `make e
 | Item | Value |
 |------|-------|
 | `care_program` contract | [`CACIBNRP46FCPXGXTAB2M2TUPYHLPCP34KU373VWLNR3RQYS74AOOTOS`](https://stellar.expert/explorer/testnet/contract/CACIBNRP46FCPXGXTAB2M2TUPYHLPCP34KU373VWLNR3RQYS74AOOTOS) |
-| Wasm hash | `79ba2af08056e263f9f9a3ca69acb882e3bb850652675bd0d13183885528132c` |
+| Wasm hash | `79ba2af08056e263f9f9a3ca69acb882e3bb850652675bd0d13183885528132c`. CI rebuilds these exact bytes with the toolchain pinned in `rust-toolchain.toml` and reports the comparison |
 | TUSD Stellar Asset Contract | [`CBHSJFGIT6YXICXVMUWBP2X3OQHSNVNU5KW7K4I4Z243BSGKSPJDXZRZ`](https://stellar.expert/explorer/testnet/contract/CBHSJFGIT6YXICXVMUWBP2X3OQHSNVNU5KW7K4I4Z243BSGKSPJDXZRZ) |
 | Kader | [`GCK4MLA4SLZO7MJ2DAP7DPDPYGX47IMNAJTCAVMWW3BNLGDWY3YVMIZY`](https://stellar.expert/explorer/testnet/account/GCK4MLA4SLZO7MJ2DAP7DPDPYGX47IMNAJTCAVMWW3BNLGDWY3YVMIZY) |
 | Deploy `care_program` | [`fa1cc15a…9d67c76c`](https://stellar.expert/explorer/testnet/tx/fa1cc15a10934543073fdd3f38453c10e98b495ebd4351018a73ff1a9d67c76c) |
