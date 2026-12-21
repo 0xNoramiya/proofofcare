@@ -1,107 +1,203 @@
 # Security notes: care_program self-review
 
-Scope: `contracts/care_program/src/lib.rs` and `b64.rs` at the commit that adds this file, plus the off-chain pieces that hold keys (`app/src/server.ts`, `app/scripts/setup.ts`). This is a self-review by the author, written the way an external audit report would be. It is not an independent audit.
+Scope: `contracts/care_program/src/` (`lib.rs`, `webauthn.rs`, `oracle.rs`, `b64.rs`) and `contracts/fx_oracle/`, plus the off-chain pieces that hold keys (`app/src/server.ts`, `app/src/operator.ts`, `app/scripts/setup.ts`). This is a self-review by the author, written the way an external audit report would be. It is not an independent audit.
 
-Method: line-by-line reading against the specification, a threat model per caller, and the 30 unit tests in `contracts/care_program/src/test.rs`. Each claim marked "tested" has a named test.
+Method: line-by-line reading against the specification, a threat model per caller and per role, and the 48 unit tests in `contracts/care_program/src/test.rs` plus one test against the built Wasm. Each claim marked "tested" has a named test.
 
 ## Summary
 
 | ID | Finding | Severity | Status |
 |----|---------|----------|--------|
-| F-01 | A tap proves the card was present, not that care happened | High (design) | Acknowledged. Mitigations designed, not built |
-| F-02 | Lost or stolen cards and departed kaders cannot be revoked | Medium | Open, roadmap |
+| F-01 | A tap proves the card was present, not that care happened | High (design) | Mitigated in part: beacon, daily limit, audit lottery, split payouts, outcome bonus are built |
+| F-02 | Lost or stolen cards and departed kaders or auditors cannot be revoked | Medium | Open, roadmap |
 | F-03 | Program funds cannot be withdrawn or reassigned | Medium | Open, roadmap |
 | F-04 | Patient handle and kader are publicly linkable on-chain | Medium (privacy) | Acknowledged |
-| F-05 | One NFC hold may yield more than one assertion | Low | Open, roadmap |
+| F-05 | One NFC hold may yield more than one assertion | Low | Resolved: one paid visit per patient per day |
 | F-06 | Global nonce namespace lets a card holder block an unpaid visit | Low | Open |
 | F-07 | Counter ordering lets a holder of two assertions void the older one | Low | Accepted |
 | F-08 | `origin` and `crossOrigin` are not checked on-chain | Low | Accepted, checked off-chain |
 | F-09 | Enrollment accepts any 65-byte key starting with 0x04 and synced passkeys | Low | Open |
 | F-10 | Single admin key, no rotation, no upgrade path | Informational | Accepted for the MVP |
-| F-11 | Console server is unauthenticated and holds the admin key | Informational (dev tool) | Bound to 127.0.0.1 |
-| F-12 | Used-nonce entries accumulate and carry rent | Informational | Accepted |
+| F-11 | Console server is unauthenticated and holds every role's key | Informational (dev tool) | Bound to 127.0.0.1 |
+| F-12 | Payout records accumulate and carry rent | Informational | Bounded TTL |
+| F-13 | The operator is trusted for the beacon and the rupiah price | Medium (trust) | Mitigated in part: price caps, day binding |
+| F-14 | An auditor alone can fail any drawn audit; an auditor and kader together can pass one | Medium (trust) | Acknowledged |
+| F-15 | A clinician and a kader together can claim an outcome bonus | Medium (trust) | Acknowledged |
+| F-16 | The audit draw uses the ledger PRNG | Low | Accepted |
 | R-01 | Token error codes aliased contract error codes | Fixed during development | `TransferFailed` (code 11) |
+| R-02 | The audit draw could be retried until it came out "not drawn" | Fixed during development | Draw hidden and cost-neutral |
+| R-03 | A wrong oracle price could pay the whole program out in one visit | Fixed during development | `PriceOutOfBounds` (code 27) |
+| R-04 | A reused nonce could overwrite an unsettled payout | Fixed during development | Payout record marks the nonce used |
 
 ## What was checked and holds
 
-**Check ordering.** `record_visit` runs nine steps in the order the specification lists, each failing with its own code: kader registered (1), patient enrolled (2), nonce unused (3), RP ID (4), user present (5), client data (6), counter (7), signature (8), effects and transfer (9). `checks_run_in_the_documented_order` builds payloads with several faults at once and asserts that the earliest check wins at every step. All checks before step 9 are pure reads, so the order affects only which error a bad payload gets, never state.
+**Check ordering.** `record_visit` runs its checks in the documented order, each failing with its own code: kader registered (1), patient enrolled (2), nonce unused (3), today's beacon (12), no paid visit for this patient today (13), RP ID (4), user present (5), client data (6), counter (7), signature (host error), then the tariff at a fresh oracle price within the cap (21, 22, 27) and enough unreserved funds (24). `checks_run_in_the_documented_order` builds payloads with several faults at once and asserts that the earliest check wins at every step. All checks are reads. Effects come after the last check, and the token transfer comes last.
 
-**Rollback.** Every failure path either returns `Err` or panics (step 8). Both roll back every write in the invocation, including the nonce write and counter update in step 9. `low_contract_balance_fails_without_consuming_the_nonce` shows that an underfunded transfer leaves the nonce unused and the counter unchanged, and that the same signed payload pays once the program is topped up.
+**Rollback.** Every failure path either returns `Err` or panics. Both roll back every write in the invocation. `low_contract_balance_fails_without_consuming_the_nonce` and `a_missing_or_stale_price_pays_nothing_and_keeps_the_nonce` show that the nonce stays unused and the counter unchanged, and that the same signed payload pays once the cause is fixed.
 
-**Authorization.** `register_kader` and `enroll` load the admin from instance storage and call `require_auth` on it. They never trust a caller-supplied address (tested: `non_admin_cannot_register_a_kader`, `non_admin_cannot_enroll_a_card`, `admin_calls_require_the_admin_signature`). `record_visit` has no `require_auth` by design. The happy-path test asserts `env.auths()` is empty after a payment. The contract's own transfer is authorized implicitly as the direct caller of the token.
+**Authorization.** Each role function loads its role from storage and calls `require_auth` on the address. None trusts a caller-supplied role.
 
-**What an arbitrary caller of `record_visit` can do.** Anyone can submit. Without a valid signature from an enrolled card over the exact `Visit`, every path fails. With a valid signed payload, a third party can only cause the outcome the card signed: the payee is `visit.kader`, which is inside the signed challenge (`swapping_in_another_registered_kader_fails_with_bad_client_data`), and the amount is the contract's fixed tariff. Front-running a relayer pays the same kader and makes the relayer's copy fail with `NonceUsed`, which costs the relayer a fee and nothing else. Changing `service` or `nonce` after signing fails (tested).
+- **Admin:** `register_kader`, `register_auditor`, `register_clinician`, `enroll` (tested: `non_admin_cannot_register_a_kader`, `non_admin_cannot_enroll_a_card`, `admin_calls_require_the_admin_signature`).
+- **Operator:** `post_beacon`, once per day (`only_the_operator_posts_the_beacon_once_a_day`).
+- **Registered auditor:** `pass_audit`, `fail_audit` (`an_audit_tap_must_sign_this_audit_and_come_from_a_registered_auditor`).
+- **Registered clinician:** `attest_outcome` (`a_clinician_attested_outcome_pays_the_bonus_once`).
 
-**Challenge binding.** The challenge is `sha256(contract address XDR || Visit XDR)`. A contract address is derived from the network ID, deployer and salt, so a signature for one program cannot be spent at another program, or on another network (`a_signature_for_one_program_cannot_be_spent_at_another`, `challenge_is_deterministic_and_bound_to_the_contract_address`). Clients obtain the challenge by simulating `challenge(visit)` and never re-encode the struct, so encoder disagreements between JS and Rust are impossible.
+`record_visit` and `settle` have no `require_auth` by design. The happy-path test asserts `env.auths()` is empty after a payment.
 
-**clientDataJSON parsing.** The contract does not parse JSON. It compares the first 80 bytes against `{"type":"webauthn.get","challenge":"` + 43-char base64url challenge + `"`, then ignores the rest. This accepts what browsers emit (key order is fixed by the WebAuthn serialization rules) and fails closed on anything else: other key orders, whitespace, padding, standard base64, a longer challenge string, `webauthn.create` (tested: `client_data_must_carry_exactly_this_challenge`, `webauthn_create_type_fails_with_bad_client_data`). Trailing keys such as Chrome's `other_keys_can_be_added_here` are accepted (`chrome_style_trailing_key_in_client_data_is_accepted`).
+**What an arbitrary caller of `record_visit` can do.** Anyone can submit. Without a valid signature from an enrolled card over the exact visit, on the day it was signed, every path fails. With a valid signed payload, a third party can only cause the outcome the card signed: the payee is `visit.kader`, which is inside the signed challenge (`swapping_in_another_registered_kader_fails_with_bad_client_data`), and the amount comes from the policy and the oracle, not the caller. Front-running a relayer pays the same kader and makes the relayer's copy fail with `NonceUsed`.
 
-**Signature.** The host's `secp256r1_verify` checks the signature over `sha256(authData || sha256(clientDataJSON))` and rejects high-S values, so signatures are not malleable (`a_high_s_signature_is_rejected_so_clients_must_normalize`). Replay protection does not rely on non-malleability anyway: it is keyed on the nonce. Wrong-key and tampered signatures fail (tested).
+**What an arbitrary caller of `settle` can do.** Only finish a payout whose window has ended, with the outcome the contract stored: pay the held share to the kader if the visit was not drawn, return it to the program if it was drawn and nobody passed the audit. Settling early fails with `NotSettleable` (`split_payout_holds_the_rest_until_the_window_ends`, `an_expired_audit_returns_the_held_share_to_the_program`).
 
-**Storage keys.** One `#[contracttype]` enum, `DataKey`, holds every key: `Config`, `Kader(Address)`, `Patient(BytesN<32>)`, `Used(BytesN<16>)`. Variant names are distinct, so no two logical entries can share a ledger key. The token's state lives in the token contract.
+**Challenge binding.** The challenge is `sha256(contract address XDR || Statement XDR)`, where `Statement` is `Visit(day, visit)` or `Audit(AuditCheck {visit_nonce, auditor})`.
 
-**TTLs.** The instance is extended (threshold 7 days, to 30 days) on every write and on every `record_visit`. Persistent entries are extended (threshold 30 days, to 120 days) when written, and the kader and patient entries again when read by `record_visit` (`record_visit_extends_ttls`). The host clamps extensions to the network maximum. Replay protection does not depend on TTL: `Used` entries are persistent, so an expired entry is archived, not deleted, and a transaction that touches it must restore it, after which `has` is still true. Temporary storage would have been unsafe here.
+- The contract address is derived from the network ID, deployer and salt, so a signature cannot be spent at another program or on another network (`a_signature_for_one_program_cannot_be_spent_at_another`).
+- The enum tag stops a visit tap from passing as an audit tap, and the reverse.
+- The UTC day inside `Visit` makes a signature worthless on any other day, even if an operator posts the same beacon value twice (`a_visit_signature_is_bound_to_its_day_even_if_a_beacon_repeats`).
 
-**Arithmetic.** The only arithmetic is comparisons on `u32` counters and the fixed `i128` tariff, which the constructor requires to be positive. The release profile keeps `overflow-checks = true`.
+Clients obtain challenges by simulating `challenge(visit)` and `audit_challenge(nonce, auditor)`, so they never re-encode the structs.
 
-**Reentrancy.** The only external call is the token transfer, made last, after all effects. The Soroban host forbids re-entering a contract.
+**Daily beacon.** The visit must carry the beacon the operator posted today, and that value is random and unknown before it is posted, so a card cannot sign visits for a later day in advance (`a_visit_must_carry_todays_beacon`). The beacon lives in temporary storage for two days.
+
+**clientDataJSON parsing.** The contract does not parse JSON. It compares the first 80 bytes against `{"type":"webauthn.get","challenge":"` + 43-char base64url challenge + `"`, then ignores the rest. This accepts what browsers emit and fails closed on anything else (tested: `client_data_must_carry_exactly_this_challenge`, `webauthn_create_type_fails_with_bad_client_data`, `chrome_style_trailing_key_in_client_data_is_accepted`).
+
+**Signature.** The host's `secp256r1_verify` checks the signature over `sha256(authData || sha256(clientDataJSON))` and rejects high-S values (`a_high_s_signature_is_rejected_so_clients_must_normalize`). Replay protection is keyed on the nonce, not the signature bytes.
+
+**Replay protection.** A paid visit writes `Payout(nonce)`, a persistent entry. Its existence is what marks the nonce used. A persistent entry whose TTL ends is archived, not deleted, and a transaction that touches it must restore it first, after which it still exists. So a nonce stays used after its payout record's TTL ends (`a_nonce_stays_used_after_its_payout_record_expires`).
+
+**Split payouts and held funds.** The upfront share is paid at once and the rest is added to `Reserved`. New visits and bonuses can only spend the balance minus `Reserved` (`held_funds_are_not_spent_on_new_visits`). A held share leaves `Reserved` exactly once: released to the kader by `pass_audit` or `settle`, or returned to the program by `fail_audit` or `settle`. The payout status moves from `Open` to `Released` or `Failed` and never back.
+
+**Oracle.** `oracle.rs` reads `lastprice` and `decimals` from a SEP-40 contract (Reflector-compatible types).
+
+- A missing or non-positive price fails with `PriceUnavailable`.
+- A price older than `max_price_age`, or dated in the future, fails with `StalePrice` (`a_missing_or_stale_price_pays_nothing_and_keeps_the_nonce`).
+- The conversion uses checked `i128` arithmetic and rounds down.
+- The result must also be at most the policy's cap for that payment (R-03).
+
+**Storage keys.** One `#[contracttype]` enum, `DataKey`, holds every key. Variant names are distinct, so no two logical entries can share a ledger key.
+
+**TTLs.** Tested by `record_visit_extends_ttls`.
+
+| Entry | TTL |
+|-------|-----|
+| Instance | Extended (threshold 7 days, to 30 days) on every write and every `record_visit` |
+| Kader, patient | Extended (threshold 30 days, to 120 days) when written and when read by `record_visit` |
+| Visit counter | 60 days, extended on each visit |
+| Payout record | 30 days plus its audit window |
+| Beacon, per-patient daily entry | Temporary, two days, which covers the day they are for |
+
+**Arithmetic.** Shares use basis points on `i128`. The constructor rejects shares above 100%, a zero window, a zero price age, negative bonuses and a non-positive visit cap (`constructor_rejects_shares_above_one_hundred_percent`, `constructor_rejects_a_zero_tariff`). The release profile keeps `overflow-checks = true`.
+
+**Reentrancy.** External calls are the oracle reads (before any effect), the token's `decimals` and `balance` reads, and the token transfer, made after all effects. The Soroban host forbids re-entering a contract.
 
 ## Findings
 
 ### F-01 A tap proves the card was present, not that care happened (High, design)
 
-The contract verifies that the enrolled card signed this visit and that a user-presence flag was set. It cannot know who held the card or whether a visit took place. A kader who keeps a patient's card, or a patient who sells taps, defeats the scheme. This is the central residual risk of "No tap, no pay", and the reason the README lists a daily beacon, an audit lottery with card-possession checks and an audit window on split payouts as designed mitigations. None of them are built.
+The contract verifies that the enrolled card signed this visit today. It cannot know who held the card or whether a visit took place. A kader who keeps a patient's card, or a patient who sells taps, defeats the scheme.
 
-### F-02 No revocation of cards or kaders (Medium)
+Built mitigations, on testnet:
 
-There is no function to deregister a kader or revoke a card. A lost card keeps signing valid visits for any registered kader, and a kader who leaves the program stays payable. Re-enrolling a replacement card needs a new handle (`AlreadyEnrolled` blocks rebinding). Recommendation: admin-gated `revoke_patient(handle)` and `remove_kader(kader)` with events, checked in steps 1 and 2.
+- **Daily beacon:** a card cannot sign visits ahead of the day.
+- **One paid visit per patient per day:** a kept card yields at most one payment a day.
+- **Split payout with an audit lottery:** part of each payment waits for the audit window. A share of visits, drawn on-chain, needs a second tap of the same card in front of a registered auditor.
+- **Outcome bonus:** part of the reward depends on a clinician-attested outcome.
+
+The residual risk is process, not code. An audit only means something if the auditor sees the patient hold the card. A kader who keeps the card can tap it for a careless or colluding auditor (F-14).
+
+### F-02 No revocation of cards, kaders or other roles (Medium)
+
+There is no function to deregister a kader, auditor or clinician, or to revoke a card. A lost card keeps signing valid visits, at most one paid visit a day. A kader who leaves the program stays payable. Recommendation: admin-gated `revoke_patient(handle)` and `remove_role(address)` with events, checked where each role is checked.
 
 ### F-03 Program funds cannot be withdrawn (Medium)
 
-No function moves tokens out except `record_visit`. Unspent donor funds are locked if the program ends, the token is migrated, or the admin key is lost. This removes an admin rug-pull vector but is not acceptable for real escrow. Recommendation: a donor-controlled (not admin-controlled) `sweep` after a program end date, or a timelocked return to the funding address.
+No function moves tokens out except payments to kaders. Failed audits return held shares to the program, not to the donor. Unspent funds are locked if the program ends, the token is migrated, or the admin key is lost. Recommendation: a donor-controlled (not admin-controlled) `sweep` after a program end date.
 
 ### F-04 Public linkage of patient handle and kader (Medium, privacy)
 
-`visit_paid` events put `kader` and `patient` (the handle) in topics, and the transaction arguments carry the same data. No name or ID number is on-chain, but anyone can count visits per handle and see which kader serves which handle and when. In a small village, the pattern of a daily visit from a known TB kader can itself be revealing, and TB carries stigma. The handle is random, so the link to a person exists only in the puskesmas's local table (`app/data/patients.json`), which must be protected as health data. Recommendations: rotate handles per treatment episode, keep the handle out of event topics, and the ZK privacy mode listed under "Designed, not built".
+`visit_paid` events put `kader` and `patient` (the handle) in topics, and transaction arguments carry the same data, as do audit and outcome calls. No name or ID number is on-chain, but anyone can count visits per handle and see which kader serves which handle and when. An `attest_outcome` call reveals that a handle finished TB treatment. Recommendations: rotate handles per treatment episode, keep the handle out of event topics, and the ZK privacy mode listed under "Designed, not built" in the README.
 
-### F-05 One NFC hold may yield more than one assertion (Low)
+### F-05 One NFC hold may yield more than one assertion (Low, resolved)
 
-Over NFC, user presence means "the card is in the field". A malicious kader app could request several assertions, with different nonces, during one hold and submit them as several visits. Each is individually valid. Recommendation: an on-chain rate limit, at most one paid visit per patient handle per service per day, stored per handle.
+A malicious kader app could request several assertions with different nonces during one hold. `record_visit` now pays at most one visit per patient handle per UTC day, whichever kader submits it (`one_paid_visit_per_patient_per_day`). Extra assertions fail with `DailyLimit`.
 
 ### F-06 Global nonce namespace allows blocking an unpaid visit (Low)
 
-`Used` is keyed by nonce alone. If a visit's transaction fails after reaching the network, for example with `TransferFailed` while the program is underfunded, its nonce becomes public while still unused. Someone with a tap from any enrolled card can then pay a different visit with that same nonce, and the original visit can never pay (`NonceUsed`). It needs a real card tap and only blocks, never redirects, funds. Recommendation: key replay protection by `(patient, nonce)` or by the challenge hash itself.
+`Payout` is keyed by nonce alone. If a visit's transaction fails after reaching the network, its nonce becomes public while still unused. Someone with a tap from any enrolled card can pay a different visit with that nonce, and the original visit can never pay (`NonceUsed`). It needs a real card tap and only blocks, never redirects, funds. The kader can ask the patient for a new tap. Recommendation: key payouts by `(patient, nonce)` or by the challenge hash.
 
 ### F-07 Counter ordering (Low, accepted)
 
-If someone holds two signed assertions from the same card, with counters 5 and 6, submitting 6 first makes 5 fail with `CounterNotIncreasing`. The kader then needs a new tap for that visit. This is inherent to clone detection with counters. A counter of 0 is always accepted, as specified, which also means cards that do not implement counters get no clone detection.
+If someone holds two signed assertions from the same card, with counters 5 and 6, submitting 6 first makes 5 fail with `CounterNotIncreasing`. A counter of 0 is always accepted, as specified, so cards without counters get no clone detection.
 
 ### F-08 Origin not checked on-chain (Low, accepted)
 
-The contract binds assertions to the RP ID through `rpIdHash`. The browser enforces that the page origin is allowed to use that RP ID. The contract does not check `origin` or `crossOrigin` in `clientDataJSON`. A page on another allowed origin for the same RP ID, or a permitted cross-origin iframe, could request a signature, but it would still need a physical tap of the enrolled card. The relayer server rejects assertions whose `origin` differs from its configured `ORIGIN` (`OriginMismatch`) before sending anything.
+The contract binds assertions to the RP ID through `rpIdHash`. It does not check `origin` or `crossOrigin` in `clientDataJSON`. Another origin allowed to use the same RP ID could request a signature, but it would still need a physical tap of the enrolled card. The relayer server rejects assertions whose `origin` differs from its configured `ORIGIN` (`OriginMismatch`).
 
 ### F-09 Enrollment input validation (Low)
 
-`enroll` checks only that the key starts with `0x04`. An off-curve key makes every visit for that handle fail in step 8, which is a self-inflicted denial of service by the admin, not a bypass. The off-chain enroll path derives the key from a browser SPKI and checks the P-256 header. Separately, nothing rejects synced (backup-eligible) passkeys, so a patient's phone passkey could be enrolled instead of a device-bound card, and synced credentials can be copied to other devices. Recommendation: reject authenticatorData with the BE flag (0x08) set if only device-bound cards are wanted.
+`enroll` checks only that the key starts with `0x04`. An off-curve key makes every visit for that handle fail at the signature check, a self-inflicted denial of service by the admin. Nothing rejects synced (backup-eligible) passkeys, which can be copied to other devices. Recommendation: reject authenticatorData with the BE flag (0x08) set if only device-bound cards are wanted.
 
 ### F-10 Single admin key, no rotation, no upgrade (Informational)
 
-The admin is fixed at deploy time. Losing the key stops enrollment forever, and leaking it lets an attacker register their own kader and enroll their own card, then drain the program one tariff per transaction. The contract has no upgrade function, so donors know the rules cannot change under them. A production version would put the admin behind a multisig or a smart account with context rules.
+The admin is fixed at deploy time. Losing the key stops enrollment and role changes. Leaking it lets an attacker register their own kader and enroll their own card, then take at most one visit per enrolled handle per day, each capped by `max_visit_payout`. The contract has no upgrade function, so donors know the rules cannot change under them. A production version would put the admin behind a multisig or a smart account with context rules.
 
 ### F-11 Console server (Informational, development tool)
 
-The Hono server has no authentication. It signs `enroll` with the admin key and pays fees with the relayer key, and both secrets sit in plaintext in `.env`. It binds to `127.0.0.1` by default. `adb reverse` and local tunnels still work, but other machines on the LAN cannot reach it. Setting `HOST=0.0.0.0` would let anyone on the network enroll cards and spend relayer fees. A deployment needs operator login for enrollment and a separately hosted relayer.
+The Hono server has no authentication and loads every role's key from `.env`: admin, operator, relayer, auditor and clinician. It binds to `127.0.0.1` by default. Setting `HOST=0.0.0.0` would let anyone on the network enroll cards, fail audits and attest outcomes. In a deployment each role signs on its own device: the auditor's and clinician's keys never sit next to the relayer.
 
 ### F-12 Storage growth (Informational)
 
-Every paid visit writes one persistent `Used` entry with 120 days of TTL. The relayer pays that rent inside the visit's fee. Entries are never deleted. A visit deadline inside `Visit`, with temporary nonce storage outliving the deadline, would bound both rent and state.
+Each paid visit writes one persistent payout record that lives 30 days plus the audit window, then is archived. Archived records cost nothing until restored. The relayer pays the rent inside the visit's fee. Measured on testnet: a paid visit was charged 2,962,028 stroops (0.296 XLM) with these TTLs. The first version of this contract kept every used nonce for 120 days, and a paid visit cost 10,080,785 stroops.
+
+### F-13 The operator is trusted for the beacon and the price (Medium, trust)
+
+The operator key posts the daily beacon and, on `fx_oracle`, the USD/IDR price. It has no access to funds.
+
+- **Beacon.** The operator can withhold it, which stops all visits that day. It can also reveal the beacon to a kader before posting it, which allows pre-signing for that one day only, because a visit is bound to its day.
+- **Price.** A wrong price changes what each visit pays in TUSD. Too low a rupiah price pays more: this is bounded by `max_visit_payout` and `max_bonus_payout` (R-03). Too high a rupiah price pays kaders less, and nothing bounds it below. `max_price_age` stops a stale price but not a wrong fresh one.
+
+Recommendations: a lower bound per payment as well. Also read a decentralized feed where one exists. The same contract already reads Reflector's SEP-40 FX feed: `make demo` checks this, but Reflector's testnet FX feed has no IDR.
+
+### F-14 Auditor trust (Medium, trust)
+
+A registered auditor can call `fail_audit` on any drawn visit whose payout is still open, without any tap. The held share returns to the program, so the auditor gains nothing but can hurt a kader. Passing an audit needs the card's tap over an `AuditCheck` naming that auditor, so an auditor alone cannot pass one. An auditor and a kader who holds the card can pass one together. Recommendations: auditors drawn from a pool per audit instead of chosen by the kader, an on-chain reason code for failures, and reporting per auditor.
+
+### F-15 Clinician trust (Medium, trust)
+
+A registered clinician can attest an outcome for any enrolled patient, naming any registered kader with at least `min_visits_for_bonus` paid visits for that patient. The bonus is paid once per patient, up to `max_bonus_payout`. A clinician and a kader together can claim a bonus without a real outcome. Recommendation: require the patient's card tap on the attestation as well, the same way `pass_audit` does, and tie it to a facility record.
+
+### F-16 Audit draw from the ledger PRNG (Low, accepted)
+
+`record_visit` draws with `env.prng()`. The seed is not known before the transaction runs, and the draw is hidden from callers (R-02), so a submitter can neither predict it nor abort on it. The ledger's validators influence the seed. Stellar's documentation describes the PRNG as unsuitable where that influence matters. A validator colluding with a kader to skip audits is outside this program's threat model.
 
 ### R-01 Resolved during development: token error codes aliased contract errors
 
-The first version called `transfer` directly. When the program was underfunded, the Stellar Asset Contract failed with its own `BalanceError`, which is contract error code 10. That code propagated out of `record_visit`, and clients decoded it with this contract's spec as `AlreadyEnrolled`. The transfer now goes through `try_transfer`, and any token failure returns `TransferFailed` (code 11), with full rollback. The underfunding test asserts the exact code.
+The first version called `transfer` directly. When the program was underfunded, the Stellar Asset Contract failed with its own error code 10, which clients decoded with this contract's spec as `AlreadyEnrolled`. Transfers now go through `try_transfer`, and any token failure returns `TransferFailed` (code 11), with full rollback.
+
+### R-02 Resolved during development: the audit draw could be retried until it came out "not drawn"
+
+The first version of the lottery stored a status whose "audit" variant encoded 4 bytes longer than "held", and returned the draw from `record_visit`. Soroban fixes a transaction's resources at simulation, while the draw happens at execution. Executions that drew an audit therefore wrote more bytes than simulated and failed. A failure rolls back everything, including the nonce, so a relayer could resubmit the same signed visit until it was not drawn. A wrapper contract could also read the returned draw and abort.
+
+The first `make demo` run on testnet found it: 7 of 7 visits came out "not drawn" at a 50% rate. The fix:
+
+- every visit draws;
+- the draw is stored as a `bool` in a record of fixed size;
+- `record_visit` returns no draw, and `get_payout` does not show it;
+- the draw is published only in the `visit_paid` event, which contracts cannot read.
+
+`the_audit_draw_is_hidden_from_callers_and_costs_the_same_either_way` checks that both outcomes meter identical resources natively. `the_audit_draw_costs_the_same_in_the_built_wasm` checks the same, including CPU instructions, in the deployed Wasm (CI runs it).
+
+### R-03 Resolved during development: a wrong price could pay out the whole program
+
+The tariff is set in rupiah and converted at the oracle's price. Before the cap, an operator posting a tiny USD/IDR rate could make one visit worth the whole unreserved balance. The policy now carries `max_visit_payout` and `max_bonus_payout` in token units, and a payment above them fails with `PriceOutOfBounds` without consuming anything (`a_wrong_price_cannot_push_a_payment_above_the_cap`). `make demo` posts a deliberately wrong rate on testnet, checks the refusal, then restores the rate.
+
+### R-04 Resolved during development: a reused nonce could overwrite an unsettled payout
+
+One intermediate commit moved used nonces to temporary storage (two days) to cut rent, while payout records stayed keyed by nonce. After two days, a new visit signed with an old, public nonce could overwrite a payout that nobody had settled, leaving its held share reserved forever. That version was deployed to testnet once and replaced the same day. The payout record itself now marks the nonce used (see "Replay protection").
 
 ## Off-chain notes
 
 - `.env` is written with mode 0600 and is gitignored. `deployments/testnet.json` holds public values only. The scripts never print secrets.
 - Error names are decoded from the deployed contract's own spec (`spec.errorCases()`), not from a hand-maintained table, so they cannot drift from the Rust enum.
-- `derToCompactLowS` range-checks r and s (0 < x < n) and always outputs low-S. It reads DER integers as unsigned magnitudes, without enforcing minimal encoding, because the on-chain verification is what matters and some authenticators emit sloppy DER.
+- `derToCompactLowS` range-checks r and s (0 < x < n) and always outputs low-S.
+- The server reads the audit draw from the transaction's `visit_paid` event, not from a return value.
+- The console waits 10 s past a payout's window before offering Settle, because ledger time trails the wall clock by up to one ledger.

@@ -9,10 +9,10 @@ help:
 	@echo "make check   verify toolchain versions and testnet reachability"
 	@echo "make test    contract tests, TypeScript typecheck, vitest (no network)"
 	@echo "make lint    cargo fmt --check and clippy -D warnings"
-	@echo "make build   build the contract Wasm and the web app"
-	@echo "make setup   fresh testnet deployment: keys, TUSD, care_program, kaders"
+	@echo "make build   build both contract Wasms and the web app"
+	@echo "make setup   fresh testnet deployment: keys, TUSD, fx_oracle, care_program, roles"
 	@echo "make dev     build the web app and serve console + relayer on :8787"
-	@echo "make demo    fresh deployment + headless end-to-end run (software card)"
+	@echo "make demo    fresh deployment + headless end-to-end checks, about 5 min (software card)"
 	@echo "make e2e     browser test with a virtual authenticator (needs make dev running)"
 
 $(NPM_STAMP): package.json package-lock.json app/package.json web/package.json

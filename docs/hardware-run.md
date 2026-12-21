@@ -28,11 +28,15 @@ make e2e          # terminal 2: a virtual NFC card, then a virtual USB key, thro
 1. Keep `make dev` running.
 2. Plug the key into the same computer and open **http://localhost:8787** in Chrome or Edge. `localhost` is a secure context, so WebAuthn works without HTTPS. The RP ID is `localhost`.
    - On Windows with WSL2: run `make dev` inside WSL and open the address in the Windows browser. WSL2 forwards `localhost` to Windows, and the browser reaches the key through Windows. WSL itself cannot see USB keys, so a browser inside WSL would not find it.
-3. **Enroll card / Daftarkan kartu**, then **Enroll a new card**. The browser or operating system shows a security key prompt. Touch the key when it blinks. The page shows **Enrolled as Patient X** with the enroll transaction.
-4. **Visit / Kunjungan**, select that patient, keep the service "TB treatment-support visit", click **Tap patient card**, touch the key. The page shows **Paid 3 TUSD**, the kader balance before and after, and the transaction.
+3. **Enroll / Daftarkan**, then **Enroll a new card**. The browser or operating system shows a security key prompt. Touch the key when it blinks. The page shows **Enrolled as Patient X** with the enroll transaction.
+4. **Visit / Kunjungan**, select that patient, keep the service "TB treatment-support visit", click **Tap patient card**, touch the key. The page shows **Paid** with the upfront share (70% of the rupiah tariff in TUSD), the share held for the audit window, whether the visit was drawn for audit, the kader balance before and after, and the transaction.
 5. **Replay this signature**. Expected: **Rejected: NonceUsed (#3)** with the failed transaction.
+6. **Payouts / Pembayaran**. If the visit was drawn, click **Patient taps for the auditor** and touch the key again within the 120-second window. Expected: **Audit passed: released ...**. If it was not drawn, wait for the window to end and click **Settle**. Expected: **Released ... to the kader**.
+7. **Outcomes / Hasil**, click **Cured** for that patient. Expected: **Bonus paid: ...**.
 
-The server terminal prints each hash (`enrolled ...`, `paid visit ...`, `replay rejected ...`). Record them as in [step 4](#4-record-the-result).
+A patient can have one paid visit per UTC day (`DailyLimit`). To repeat the run on the same day, enroll the key again as a new patient.
+
+The server terminal prints each hash (`enrolled ...`, `paid visit ...`, `replay rejected ...`, `audit passed ...` or `settled ...`, `outcome ...`). Record them as in [step 4](#4-record-the-result).
 
 If the key has a FIDO2 PIN, the browser or operating system may ask for it. Entering it is fine: the contract requires user presence (a touch), not user verification.
 
@@ -61,7 +65,7 @@ adb reverse tcp:8787 tcp:8787           # phone's localhost:8787 now reaches the
 
 1. Plug the YubiKey into the phone's USB-C port.
 2. In Chrome on the phone, open **http://localhost:8787**. You should see the program contract in the footer.
-3. Follow steps 3 to 5 of run 2. When Android shows the security key sheet, choose the USB security key option if it asks, then touch the key.
+3. Follow steps 3 to 7 of run 2. When Android shows the security key sheet, choose the USB security key option if it asks, then touch the key.
 
 ## 4. Record the result
 
@@ -69,10 +73,10 @@ Paste into the matching column of "Real hardware runs" in README.md:
 
 - the browser and device,
 - the care_program contract ID (page footer or `deployments/testnet.json`),
-- the enroll, paid visit and rejected replay transaction hashes,
+- the enroll, paid visit and rejected replay transaction hashes, and the audit or settle and outcome hashes,
 - the video link, if recorded.
 
-Each hash opens at `https://stellar.expert/explorer/testnet/tx/<hash>`. Check that the visit transaction shows a 3 TUSD transfer from the program contract to the kader, and that the replay transaction failed.
+Each hash opens at `https://stellar.expert/explorer/testnet/tx/<hash>`. Check that the visit transaction shows a TUSD transfer from the program contract to the kader, and that the replay transaction failed.
 
 ## Troubleshooting
 
