@@ -3,7 +3,7 @@
 
 NPM_STAMP := node_modules/.package-lock.json
 
-.PHONY: help install check test lint build setup dev demo e2e relayer cctp offramp clean
+.PHONY: help install check test lint build setup dev demo e2e relayer cctp offramp zk clean
 
 help:
 	@echo "make check   verify toolchain versions and testnet reachability"
@@ -17,6 +17,7 @@ help:
 	@echo "make relayer start an OpenZeppelin Relayer in Docker that pays fees (optional)"
 	@echo "make cctp    USDC from Arc testnet to a grant address with Circle CCTP, then a paid visit (optional)"
 	@echo "make offramp A kader cashes out a USDC visit payment at Stellar's test anchor, SEP-24 (optional, simulated payout)"
+	@echo "make zk      privacy mode: a batch of visits paid against one RISC Zero proof (optional, needs rzup and Docker)"
 
 $(NPM_STAMP): package.json package-lock.json app/package.json web/package.json
 	npm ci
@@ -55,6 +56,9 @@ cctp: $(NPM_STAMP)
 offramp: $(NPM_STAMP)
 	npx playwright install chromium-headless-shell
 	npm run offramp
+
+zk: build
+	npm run zk
 
 e2e: $(NPM_STAMP)
 	npx playwright install chromium-headless-shell

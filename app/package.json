@@ -11,6 +11,7 @@
     "relayer": "tsx scripts/relayer.ts",
     "cctp": "tsx scripts/cctp.ts",
     "offramp": "tsx scripts/offramp.ts",
+    "zk": "tsx scripts/zk.ts",
     "start": "tsx src/server.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"

@@ -15,8 +15,8 @@
     "check": "npm run check -w app",
     "build:contract": "stellar contract build",
     "build:web": "npm run build -w web",
-    "lint:contract": "cargo fmt --all -- --check && cargo clippy --all-targets -- -D warnings",
-    "test:contract": "cargo test --workspace",
+    "lint:contract": "cargo fmt --all -- --check && cargo fmt --all --manifest-path zk/Cargo.toml -- --check && cargo clippy --all-targets -- -D warnings",
+    "test:contract": "cargo test --workspace && cargo test --manifest-path zk/core/Cargo.toml",
     "typecheck": "npm run typecheck -w app && npm run typecheck -w web",
     "test:ts": "npm run test -w app",
     "test": "npm run test:contract && npm run typecheck && npm run test:ts",
@@ -25,6 +25,7 @@
     "relayer": "npm run relayer -w app",
     "cctp": "npm run cctp -w app",
     "offramp": "npm run offramp -w app",
+    "zk": "npm run zk -w app",
     "dev": "npm run build:web && npm run start -w app",
     "start": "npm run start -w app",
     "e2e": "npm run e2e -w web"

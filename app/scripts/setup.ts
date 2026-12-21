@@ -115,7 +115,8 @@ export async function deployContract(
       address: new Address(source.publicKey()),
       wasmHash,
       salt: randomBytes(32),
-      constructorArgs: spec.funcArgsToScVals("__constructor", args),
+      // A contract without a constructor has no such entry in its spec.
+      constructorArgs: Object.keys(args).length > 0 ? spec.funcArgsToScVals("__constructor", args) : [],
     }),
     { soroban: true },
   );

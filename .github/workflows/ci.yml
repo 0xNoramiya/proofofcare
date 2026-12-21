@@ -25,6 +25,11 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --workspace
+      - name: Batch statement proven in privacy mode (native tests)
+        working-directory: zk
+        run: |
+          cargo fmt --all -- --check
+          cargo test -p proof-of-care-zk-core
       - name: Install Stellar CLI (pinned, checksum verified)
         run: |
           curl -sSL -o stellar.tgz "https://github.com/stellar/stellar-cli/releases/download/v${STELLAR_CLI_VERSION}/stellar-cli-${STELLAR_CLI_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
@@ -39,13 +44,14 @@ jobs:
         run: |
           check() {
             built=$(sha256sum "target/wasm32v1-none/release/$1.wasm" | cut -d' ' -f1)
-            deployed=$(jq -r "$2" deployments/testnet.json)
+            record=${3:-deployments/testnet.json}
+            deployed=$(jq -r "$2" "$record")
             echo "$1 built    $built"
-            echo "$1 deployed $deployed (deployments/testnet.json)"
+            echo "$1 deployed $deployed ($record)"
             if [ "$built" = "$deployed" ]; then
               echo "$1 matches the deployed contract byte for byte."
             else
-              echo "::warning::Built $1 differs from deployments/testnet.json. Expected after a contract change that is not redeployed yet."
+              echo "::warning::Built $1 differs from $record. Expected after a contract change that is not redeployed yet."
             fi
           }
           check care_program .careProgram.wasmHash
@@ -53,6 +59,7 @@ jobs:
           check card_account '.accountWasm.cardAccount // empty'
           check patient_account '.accountWasm.patientAccount // empty'
           check function_allowlist '.adminAccount.enrollmentDesk.policy.wasmHash // empty'
+          check care_batch '.careBatch.wasmHash // empty' deployments/zk-testnet.json
       - uses: actions/upload-artifact@v7
         with:
           name: contracts-wasm
@@ -63,6 +70,30 @@ jobs:
             target/wasm32v1-none/release/patient_account.wasm
             target/wasm32v1-none/release/grant_receiver.wasm
             target/wasm32v1-none/release/function_allowlist.wasm
+            target/wasm32v1-none/release/care_batch.wasm
+
+  guest:
+    name: RISC Zero guest (image ID from source)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the Rust toolchain pinned in rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: zk
+      - name: Rebuild the guest and compare its image ID with the deployed one
+        working-directory: zk
+        run: |
+          built=$(cargo run -q --release -p methods --bin image-id | tail -1)
+          deployed=$(jq -r .careBatch.imageId ../deployments/zk-testnet.json)
+          echo "built    $built"
+          echo "deployed $deployed (deployments/zk-testnet.json)"
+          if [ "$built" = "$deployed" ]; then
+            echo "care_batch trusts exactly this guest."
+          else
+            echo "::warning::The guest differs from the one the deployed care_batch trusts. Expected after a guest change that is not redeployed yet."
+          fi
 
   typescript:
     name: TypeScript (typecheck, vitest, web build)
