@@ -124,6 +124,7 @@ async function runFlow(browser: Browser, transport: Transport, screenshots: bool
     await released.waitFor({ timeout: 90_000 });
     check(transport, "anyone settles the held share after the window", true, (await released.textContent()) ?? "");
   }
+  check(transport, "payout row shows Released", (await row.getAttribute("data-status")) === "Released");
   await shot("payouts");
 
   // A clinician attests the outcome: one-time bonus to the kader.

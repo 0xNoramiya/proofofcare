@@ -7,6 +7,7 @@ import {
   type PaidVisit,
   type Patient,
   type PayoutRow,
+  type PayoutStatus,
   type TxResult,
 } from "./api.ts";
 import { createCardCredential, signWithCard, webauthnAvailable } from "./card.ts";
@@ -336,13 +337,24 @@ async function renderPayouts(): Promise<void> {
   let skew = 0;
   const updaters: Array<() => void> = [];
 
-  const act = async (button: HTMLButtonElement, out: HTMLElement, run: () => Promise<HTMLElement>) => {
+  /** Runs one payout action; on success the row shows its new status and the result stays visible. */
+  const act = async (
+    button: HTMLButtonElement,
+    li: HTMLElement,
+    out: HTMLElement,
+    run: () => Promise<{ box: HTMLElement; status: PayoutStatus }>,
+  ) => {
     button.disabled = true;
     button.dataset.busy = "1";
     out.replaceChildren(h("p", { class: "muted" }, "Working…"));
     try {
-      out.replaceChildren(await run());
-      window.setTimeout(() => void refresh(), 4000);
+      const { box, status } = await run();
+      const [en, idText] = STATUS_TEXT[status] ?? STATUS_TEXT.Unknown!;
+      li.dataset.status = status;
+      li.querySelector(".chip")?.replaceChildren(en, " ", id(idText));
+      li.querySelector(".payout-actions")?.remove();
+      li.querySelector(".payout-when")?.remove();
+      out.replaceChildren(box);
     } catch (err) {
       out.replaceChildren(errorBox(err));
       button.disabled = false;
@@ -376,13 +388,16 @@ async function renderPayouts(): Promise<void> {
 
     const settle = h("button", { class: "ghost compact", type: "button" }, "Settle ", id("Selesaikan"));
     settle.addEventListener("click", () =>
-      act(settle, out, async () => {
+      act(settle, li, out, async () => {
         const r = await api.settle(p.nonce);
         const released = r.status === "Released";
-        return successBox(
-          released ? `Released ${p.heldDisplay} to the kader` : `Audit expired: ${p.heldDisplay} returned to the program`,
-          r,
-        );
+        return {
+          status: released ? "Released" : "Failed",
+          box: successBox(
+            released ? `Released ${p.heldDisplay} to the kader` : `Audit expired: ${p.heldDisplay} returned to the program`,
+            r,
+          ),
+        };
       }),
     );
     if (p.audit) {
@@ -394,7 +409,7 @@ async function renderPayouts(): Promise<void> {
       );
       const fail = h("button", { class: "secondary compact", type: "button" }, "Fail audit ", id("Audit gagal"));
       tap.addEventListener("click", () =>
-        act(tap, out, async () => {
+        act(tap, li, out, async () => {
           const challenge = await api.auditChallenge(p.nonce);
           const assertion = await signWithCard({
             rpId: challenge.rpId,
@@ -402,11 +417,21 @@ async function renderPayouts(): Promise<void> {
             credentialId: challenge.credentialId,
           });
           const r = await api.passAudit({ nonce: p.nonce, ...assertion });
-          return successBox(`Audit passed: released ${r.amountDisplay}`, r, `Kader balance ${r.kaderBalanceBeforeDisplay} → ${r.kaderBalanceAfterDisplay}`);
+          return {
+            status: "Released",
+            box: successBox(
+              `Audit passed: released ${r.amountDisplay}`,
+              r,
+              `Kader balance ${r.kaderBalanceBeforeDisplay} → ${r.kaderBalanceAfterDisplay}`,
+            ),
+          };
         }),
       );
       fail.addEventListener("click", () =>
-        act(fail, out, async () => successBox(`Audit failed: ${p.heldDisplay} returned to the program`, await api.failAudit(p.nonce))),
+        act(fail, li, out, async () => ({
+          status: "Failed",
+          box: successBox(`Audit failed: ${p.heldDisplay} returned to the program`, await api.failAudit(p.nonce)),
+        })),
       );
       actions.append(tap, fail, settle);
       updaters.push(() => {
@@ -502,6 +527,7 @@ async function renderOutcomes(): Promise<void> {
         try {
           const r = await api.attest(row.handle, code);
           actions.remove();
+          li.querySelector(".payout-head")?.append(h("span", { class: "chip" }, en, " ", id(idText)));
           out.replaceChildren(
             successBox(`Bonus paid: ${r.amountDisplay}`, r, `Kader balance ${r.kaderBalanceBeforeDisplay} → ${r.kaderBalanceAfterDisplay}`),
           );
