@@ -3,7 +3,7 @@
 
 NPM_STAMP := node_modules/.package-lock.json
 
-.PHONY: help install check test lint build setup dev demo e2e clean
+.PHONY: help install check test lint build setup dev demo e2e relayer clean
 
 help:
 	@echo "make check   verify toolchain versions and testnet reachability"
@@ -12,8 +12,9 @@ help:
 	@echo "make build   build both contract Wasms and the web app"
 	@echo "make setup   fresh testnet deployment: keys, TUSD, fx_oracle, care_program, roles"
 	@echo "make dev     build the web app and serve console + relayer on :8787"
-	@echo "make demo    fresh deployment + headless end-to-end checks, about 5 min (software card)"
+	@echo "make demo    fresh deployment + headless end-to-end checks, about 8 min (software cards)"
 	@echo "make e2e     browser test with a virtual authenticator (needs make dev running)"
+	@echo "make relayer start an OpenZeppelin Relayer in Docker that pays fees (optional)"
 
 $(NPM_STAMP): package.json package-lock.json app/package.json web/package.json
 	npm ci
@@ -42,6 +43,9 @@ dev: $(NPM_STAMP)
 
 demo: $(NPM_STAMP)
 	npm run demo
+
+relayer: $(NPM_STAMP)
+	npm run relayer
 
 e2e: $(NPM_STAMP)
 	npx playwright install chromium-headless-shell

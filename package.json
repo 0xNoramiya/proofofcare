@@ -22,6 +22,7 @@
     "test": "npm run test:contract && npm run typecheck && npm run test:ts",
     "setup": "npm run setup -w app",
     "demo": "npm run demo -w app",
+    "relayer": "npm run relayer -w app",
     "dev": "npm run build:web && npm run start -w app",
     "start": "npm run start -w app",
     "e2e": "npm run e2e -w web"

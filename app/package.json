@@ -8,6 +8,7 @@
     "check": "tsx scripts/check.ts",
     "setup": "tsx scripts/setup.ts",
     "demo": "tsx scripts/demo.ts",
+    "relayer": "tsx scripts/relayer.ts",
     "start": "tsx src/server.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
