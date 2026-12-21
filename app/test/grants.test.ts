@@ -25,7 +25,7 @@ describe("grant deposit addresses", () => {
   });
 
   it("totals deposits per grant", () => {
-    const base = { from: "G", txHash: "", ledger: 1 };
+    const base = { id: "", from: "G", txHash: "", ledger: 1 };
     const totals = totalsByGrant([
       { ...base, grantId: 1n, amount: 5n },
       { ...base, grantId: 2n, amount: 3n },

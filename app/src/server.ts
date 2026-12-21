@@ -30,7 +30,7 @@ import {
   settings,
 } from "./config.ts";
 import { beginDelegated, deployCardAccount, deployPatientAccount, type PendingDelegatedCall } from "./delegation.ts";
-import { grantAddress, grantDeposits, totalsByGrant, type GrantDeposit } from "./grants.ts";
+import { grantAddress, scanGrantDeposits, totalsByGrant, type GrantDeposit } from "./grants.ts";
 import { ozRelayerFromFile, submitSponsored } from "./ozrelayer.ts";
 import { callAsAccount, ed25519Signer } from "./smartaccount.ts";
 import { ensureBeacon, refreshRateIfOlder } from "./operator.ts";
@@ -62,7 +62,7 @@ import {
   type PayoutStatusName,
   type Visit,
 } from "./stellar.ts";
-import { contract, type Transaction } from "@stellar/stellar-sdk";
+import { contract, rpc, type Transaction } from "@stellar/stellar-sdk";
 import {
   base64urlDecode,
   base64urlEncode,
@@ -106,7 +106,11 @@ const stellarRpc = rpcServer();
 // the relayer account signs and the OZ Relayer wraps each one in a fee bump.
 const feeSponsor = ozRelayerFromFile();
 const send = feeSponsor ? (tx: Transaction) => submitSponsored(stellarRpc, feeSponsor, tx) : (tx: Transaction) => submit(stellarRpc, tx);
-if (feeSponsor) console.log(`fees paid by the OpenZeppelin Relayer at ${feeSponsor.url} (account ${feeSponsor.account})`);
+if (feeSponsor) {
+  console.log(`fees paid by the OpenZeppelin Relayer at ${feeSponsor.url} (account ${feeSponsor.account})`);
+  const up = await fetch(`${feeSponsor.url}/api/v1/health`).then((r) => r.ok).catch(() => false);
+  if (!up) console.warn("warning: the OpenZeppelin Relayer does not answer, so visits will fail. Run `make relayer` to start it again.");
+}
 const relayProgram = await careProgramClient(programId, relayer);
 const operatorProgram = await careProgramClient(programId, keypairFromEnv("OPERATOR_SECRET"));
 const auditorProgram = await careProgramClient(programId, auditorKeys);
@@ -704,26 +708,58 @@ app.get("/api/payouts", async (c) => {
 /** Grants shown even before their first deposit. */
 const GRANT_IDS = [1n, 2n, 3n];
 
-app.get("/api/grants", async (c) => {
+// The RPC takes seconds to read a day of events, so deposits already found are
+// kept, and a request reads only the ledgers since the last scan. The scans
+// overlap by a few ledgers, and an event ID counts once.
+const SCAN_OVERLAP = 5;
+const grantDeposits = new Map<string, GrantDeposit>();
+let grantsScannedTo: number | undefined;
+let grantScan: Promise<void> | undefined;
+
+async function scanGrants(): Promise<void> {
   const latest = (await stellarRpc.getLatestLedger()).sequence;
-  let deposits: GrantDeposit[] | undefined;
-  // About 5.8 days back, inside testnet RPC's event retention; one day if that is refused.
-  for (const back of [100_000, 17_280]) {
+  let starts: number[];
+  if (grantsScannedTo !== undefined) {
+    starts = [Math.min(grantsScannedTo, latest) - SCAN_OVERLAP];
+  } else {
+    // From the program's deployment, but at most about 5.8 days back, inside
+    // testnet RPC's event retention; one day if that is refused.
+    const deployTx = deployment.transactions.deploy_care_program;
+    const deployed = deployTx ? await stellarRpc.getTransaction(deployTx) : undefined;
+    const deployedAt = deployed?.status === rpc.Api.GetTransactionStatus.SUCCESS ? deployed.ledger : 1;
+    starts = [100_000, 17_280].map((back) => Math.max(latest - back, deployedAt));
+  }
+  for (const [i, start] of starts.entries()) {
     try {
-      deposits = await grantDeposits(stellarRpc, deployment.token.contractId, programId, Math.max(latest - back, 1));
-      break;
+      const scan = await scanGrantDeposits(stellarRpc, deployment.token.contractId, programId, start);
+      for (const deposit of scan.deposits) grantDeposits.set(deposit.id, deposit);
+      grantsScannedTo = Math.max(scan.scannedTo, grantsScannedTo ?? 0);
+      return;
     } catch (err) {
-      if (back === 17_280) throw err;
+      if (i === starts.length - 1) throw err;
     }
   }
-  const totals = totalsByGrant(deposits ?? []);
+}
+
+/** Requests that arrive during a scan share it. */
+function refreshGrants(): Promise<void> {
+  grantScan ??= scanGrants().finally(() => {
+    grantScan = undefined;
+  });
+  return grantScan;
+}
+
+app.get("/api/grants", async (c) => {
+  await refreshGrants();
+  const deposits = [...grantDeposits.values()];
+  const totals = totalsByGrant(deposits);
   const ids = [...new Set([...GRANT_IDS, ...totals.keys()])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   return c.json({
     grants: ids.map((id) => ({
       id: id.toString(),
       address: grantAddress(programId, id),
       totalDisplay: formatTusd(totals.get(id) ?? 0n),
-      deposits: (deposits ?? []).filter((d) => d.grantId === id).map((d) => ({ txHash: d.txHash, from: d.from })),
+      deposits: deposits.filter((d) => d.grantId === id).map((d) => ({ txHash: d.txHash, from: d.from })),
     })),
   });
 });
@@ -862,6 +898,8 @@ serve({ fetch: app.fetch, port: config.port, hostname: host }, () => {
   console.log(`  care_program ${programId}`);
   console.log(`  fx_oracle    ${deployment.fxOracle.contractId}`);
   console.log(`  kader        ${kader}`);
+  // The first scan is the long one: do it before someone opens the grants panel.
+  refreshGrants().catch((err: unknown) => console.warn(`warning: reading grant deposits failed: ${String(err)}`));
   if (config.rpId === "localhost") {
     console.log(`  Phone (USB or wireless debugging): adb reverse tcp:${config.port} tcp:${config.port}`);
     console.log(`  then open http://localhost:${config.port} in Chrome on the phone.`);

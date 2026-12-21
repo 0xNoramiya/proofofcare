@@ -40,6 +40,8 @@ export function depositToGrant(
 }
 
 export interface GrantDeposit {
+  /** The RPC's ID of the transfer event. */
+  id: string;
   grantId: bigint;
   from: string;
   amount: bigint;
@@ -58,6 +60,16 @@ export async function grantDeposits(
   programId: string,
   startLedger: number,
 ): Promise<GrantDeposit[]> {
+  return (await scanGrantDeposits(server, tokenId, programId, startLedger)).deposits;
+}
+
+/** As `grantDeposits`, with the ledger the scan reached, so a later one can go on from there. */
+export async function scanGrantDeposits(
+  server: rpc.Server,
+  tokenId: string,
+  programId: string,
+  startLedger: number,
+): Promise<{ deposits: GrantDeposit[]; scannedTo: number }> {
   const topic = (v: xdr.ScVal) => v.toXDR("base64");
   const filter = {
     type: "contract" as const,
@@ -73,6 +85,7 @@ export async function grantDeposits(
       if (!data || typeof data !== "object" || !("to_muxed_id" in data)) continue;
       const { amount, to_muxed_id: id } = data as { amount: bigint; to_muxed_id: bigint | number };
       deposits.push({
+        id: event.id,
         grantId: BigInt(id),
         from: Address.fromScVal(event.topic[1]!).toString(),
         amount: BigInt(amount),
@@ -84,7 +97,7 @@ export async function grantDeposits(
     // before the end. The cursor's high 32 bits are the ledger it reached.
     const reached = Number(BigInt(page.cursor.split("-")[0] ?? "0") >> 32n);
     const stalled = page.events.length === 0 && reached <= previous;
-    if ((page.events.length < 200 && reached >= page.latestLedger) || stalled) return deposits;
+    if ((page.events.length < 200 && reached >= page.latestLedger) || stalled) return { deposits, scannedTo: reached };
     previous = reached;
     page = await server.getEvents({ cursor: page.cursor, filters: [filter], limit: 200 });
   }

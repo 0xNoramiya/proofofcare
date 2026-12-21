@@ -332,6 +332,7 @@ A refusal inside an account's `__check_auth` reaches the caller as `Error(Auth, 
 | `NotSettleable (#16)` right after a window ends | Ledger time trails the wall clock by a few seconds. Wait and settle again |
 | `make e2e`: connection refused | Start `make dev` in another terminal first |
 | `make relayer`: Docker errors | Start Docker. Port 8788 must be free on 127.0.0.1. `docker compose -f relayer/docker-compose.yml logs relayer` shows the relayer's log |
+| Visits fail with `fetch failed`, or `make dev` warns that the OpenZeppelin Relayer does not answer | Its containers do not start by themselves after a reboot. Run `make relayer` again: it keeps its keys and account |
 | Demo prints `SKIP` for the OpenZeppelin Relayer | `make relayer` has not run, so there is no `relayer/.env`. The rest of the demo does not need it |
 | `make cctp` exits with code 2 | The Arc wallet holds less than 5.5 USDC. Request Arc Testnet USDC at https://faucet.circle.com for the printed address and rerun |
 | `make cctp`: fetch failed, or a TLS error, for `circle.com` | Circle's attestation service is unreachable from this network (some networks block `circle.com`). The burn does not start without it. Rerun from a network that reaches `iris-api-sandbox.circle.com` |
