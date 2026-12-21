@@ -258,7 +258,7 @@ Run of `make zk` on 2026-12-21 (UTC) against the deployment above, with the same
 | Root revoked | [`6df1a968…2fd49cb4`](https://stellar.expert/explorer/testnet/tx/6df1a96848e35d9aa1847efad998609906877ce02ed707b1b72a86402fd49cb4) |
 | Proving, on 8 CPU threads with a 6 GB limit | 1,114,112 cycles; STARK 665 s, Groth16 261 s; 260 bytes |
 
-One batch of three visits cost 82,256 stroops in network fees. One visit in the public mode costs about 3 million (table above), most of it rent for the stored payout record, which a batch does not need.
+One batch of three visits cost 82,256 stroops in network fees. One visit in the public mode cost 3,087,392 (table above), of which 3,068,206 were rent for the data it stores, including a payout record kept for 30 days. A batch stores only its nullifiers, in temporary storage: 56,996 stroops of rent.
 
 ### Real hardware runs
 
