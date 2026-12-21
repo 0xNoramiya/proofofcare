@@ -60,6 +60,7 @@ jobs:
             target/wasm32v1-none/release/fx_oracle.wasm
             target/wasm32v1-none/release/card_account.wasm
             target/wasm32v1-none/release/patient_account.wasm
+            target/wasm32v1-none/release/grant_receiver.wasm
 
   typescript:
     name: TypeScript (typecheck, vitest, web build)
