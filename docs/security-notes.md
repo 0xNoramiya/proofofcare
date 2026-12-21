@@ -1,8 +1,8 @@
 # Security notes: care_program self-review
 
-Scope: `contracts/care_program/src/` (`lib.rs`, `webauthn.rs`, `oracle.rs`), `contracts/webauthn/` (the assertion checks and base64url, shared), `contracts/card_account/`, `contracts/patient_account/`, `contracts/grant_receiver/`, `contracts/function_allowlist/` and `contracts/fx_oracle/`, plus the off-chain pieces that hold keys (`app/src/server.ts`, `app/src/delegation.ts`, `app/src/smartaccount.ts`, `app/src/anchor.ts`, `app/src/ozrelayer.ts`, `app/src/cctp.ts`, `app/src/operator.ts`, `app/scripts/setup.ts`, `app/scripts/relayer.ts`, `app/scripts/cctp.ts`, `app/scripts/offramp.ts`). This is a self-review by the author, written the way an external audit report would be. It is not an independent audit.
+Scope: `contracts/care_program/src/` (`lib.rs`, `webauthn.rs`, `oracle.rs`), `contracts/webauthn/` (the assertion checks and base64url, shared), `contracts/card_account/`, `contracts/patient_account/`, `contracts/grant_receiver/`, `contracts/function_allowlist/`, `contracts/care_batch/` and `contracts/fx_oracle/`, the batch statement proven for `care_batch` (`zk/core`, `zk/methods/guest`), plus the off-chain pieces that hold keys (`app/src/server.ts`, `app/src/delegation.ts`, `app/src/smartaccount.ts`, `app/src/anchor.ts`, `app/src/ozrelayer.ts`, `app/src/cctp.ts`, `app/src/operator.ts`, `app/scripts/setup.ts`, `app/scripts/relayer.ts`, `app/scripts/cctp.ts`, `app/scripts/offramp.ts`, `app/src/zk.ts`, `app/scripts/zk.ts`). This is a self-review by the author, written the way an external audit report would be. It is not an independent audit.
 
-Method: line-by-line reading against the specification, a threat model per caller and per role, and the unit tests: 50 in `contracts/care_program/src/test.rs` plus one against the built Wasm, 5 in `card_account`, 5 in `patient_account`, 4 in `grant_receiver`, 6 in `function_allowlist`. Each claim marked "tested" has a named test.
+Method: line-by-line reading against the specification, a threat model per caller and per role, and the unit tests: 50 in `contracts/care_program/src/test.rs` plus one against the built Wasm, 5 in `card_account`, 5 in `patient_account`, 4 in `grant_receiver`, 6 in `function_allowlist`, 8 in `care_batch`, 8 in `zk/core`. Each claim marked "tested" has a named test.
 
 ## Summary
 
@@ -11,7 +11,7 @@ Method: line-by-line reading against the specification, a threat model per calle
 | F-01 | A tap proves the card was present, not that care happened | High (design) | Mitigated in part: beacon, daily limit, audit lottery, split payouts, outcome bonus are built |
 | F-02 | Lost or stolen cards and departed kaders or auditors cannot be revoked | Medium | Open, roadmap |
 | F-03 | Program funds cannot be withdrawn or reassigned | Medium | Open, roadmap |
-| F-04 | Patient handle and kader are publicly linkable on-chain | Medium (privacy) | Acknowledged |
+| F-04 | Patient handle and kader are publicly linkable on-chain | Medium (privacy) | Mitigated in part: `care_batch` pays proven batches that name no patient |
 | F-05 | One NFC hold may yield more than one assertion | Low | Resolved: one paid visit per patient per day |
 | F-06 | Global nonce namespace lets a card holder block an unpaid visit | Low | Open |
 | F-07 | Counter ordering lets a holder of two assertions void the older one | Low | Accepted |
@@ -30,10 +30,12 @@ Method: line-by-line reading against the specification, a threat model per calle
 | F-20 | Grant deposits are pooled; per-grant totals are off-chain accounting | Informational | Accepted |
 | F-21 | The OpenZeppelin Relayer holds a hot key and pays any transaction the console sends it | Informational (dev tool) | Bound to 127.0.0.1 |
 | F-22 | USDC can stay in `grant_receiver` if a burn does not name it as destination caller | Low | Documented; the script always sets it |
+| F-23 | Privacy mode has no audit lottery, and trusts the card tree, the prover's host and unaudited third-party code | Medium (trust) | Acknowledged |
 | R-01 | Token error codes aliased contract error codes | Fixed during development | `TransferFailed` (code 11) |
 | R-02 | The audit draw could be retried until it came out "not drawn" | Fixed during development | Draw hidden and cost-neutral |
 | R-03 | A wrong oracle price could pay the whole program out in one visit | Fixed during development | `PriceOutOfBounds` (code 27) |
 | R-04 | A reused nonce could overwrite an unsettled payout | Fixed during development | Payout record marks the nonce used |
+| R-05 | The published Stellar verifier accepts forged RISC Zero proofs | Fixed during development | Verifier built with RISC Zero 3.2.0's parameters |
 
 ## What was checked and holds
 
@@ -122,7 +124,11 @@ No function moves tokens out except payments to kaders. Failed audits return hel
 
 ### F-04 Public linkage of patient handle and kader (Medium, privacy)
 
-`visit_paid` events put `kader` and `patient` (the handle) in topics, and transaction arguments carry the same data, as do audit and outcome calls. No name or ID number is on-chain, but anyone can count visits per handle and see which kader serves which handle and when. An `attest_outcome` call reveals that a handle finished TB treatment. Recommendations: rotate handles per treatment episode, keep the handle out of event topics, and the ZK privacy mode listed under "Designed, not built" in the README.
+`visit_paid` events put `kader` and `patient` (the handle) in topics, and transaction arguments carry the same data, as do audit and outcome calls. No name or ID number is on-chain, but anyone can count visits per handle and see which kader serves which handle and when. An `attest_outcome` call reveals that a handle finished TB treatment. Recommendations: rotate handles per treatment episode, and keep the handle out of event topics.
+
+`care_batch` is a second way to pay, without a patient on-chain. A kader's visits of one day are proven together with RISC Zero, and the contract sees the kader, the day, the number of visits, the card tree's root and one nullifier per visit. A nullifier is `sha256(tag || contract || salt || day)`, where the salt is 32 random bytes the program keeps for each card. Without the salt nobody can connect a nullifier to a card's key, or two days' nullifiers to each other. `make zk` searches the paid transaction's envelope, result, metadata and events for the cards' keys, salts, nonces and signed data, and finds none.
+
+What stays visible in this mode: which kader worked on which day, how many visits they made, and when the batch was submitted. A card enrolled in both modes can be paid once in each on the same day, so a program should enroll a patient in one of them.
 
 ### F-05 One NFC hold may yield more than one assertion (Low, resolved)
 
@@ -213,6 +219,13 @@ A transfer to a grant's deposit address (the program's address muxed with the gr
 
 `grant_receiver.receive` is open to anyone: Circle's attestation is what authorizes the mint, and the receiver forwards only to its own program's grant addresses, only the amount minted in that call. A burn that names the receiver as mint recipient but leaves `destinationCaller` empty lets anyone submit the message to Circle's MessageTransmitter directly. The USDC is then minted to the receiver without being forwarded, and the receiver has no function that moves it. `make cctp` always sets `destinationCaller` to the receiver, so only the receiver can submit the message. A donor-facing tool that builds burns must do the same. A sweep to a chosen grant, by the program's admin, would make such funds recoverable.
 
+### F-23 What privacy mode trusts (Medium, trust)
+
+- **No audit lottery.** An audit names the patient to the auditor and on-chain, so a batch pays the full tariff at once with no held share, and there is no outcome bonus. A kader and patients who collude face the beacon and the daily limit, but no possession check. A program should keep the fund in `care_batch` small.
+- **The card tree.** The admin publishes a root without showing the leaves. An admin who puts a key of their own in the tree, or one card twice with two salts, creates visits that prove correctly. The contract cannot see this. In the public mode an enrollment is at least an on-chain event.
+- **The prover's host.** Whoever runs the prover sees the cards' keys, salts and taps, so it learns which patients the kader visited. It cannot change the kader, the day or the visits: the cards signed them.
+- **Third-party code.** The verifier is Nethermind's `stellar-risc0-verifier`, which says it has not been audited, and it is called directly, without its router and emergency stop. RISC Zero's proof system had critical soundness bugs fixed as recently as December 2026 (R-05). If another is found, `care_batch` has no way to change its verifier: the admin can revoke every root, which stops all payments.
+
 ### R-01 Resolved during development: token error codes aliased contract errors
 
 The first version called `transfer` directly. When the program was underfunded, the Stellar Asset Contract failed with its own error code 10, which clients decoded with this contract's spec as `AlreadyEnrolled`. Transfers now go through `try_transfer`, and any token failure returns `TransferFailed` (code 11), with full rollback.
@@ -237,6 +250,12 @@ The tariff is set in rupiah and converted at the oracle's price. Before the cap,
 ### R-04 Resolved during development: a reused nonce could overwrite an unsettled payout
 
 One intermediate commit moved used nonces to temporary storage (two days) to cut rent, while payout records stayed keyed by nonce. After two days, a new visit signed with an old, public nonce could overwrite a payout that nobody had settled, leaving its held share reserved forever. That version was deployed to testnet once and replaced the same day. The payout record itself now marks the nonce used (see "Replay protection").
+
+### R-05 Resolved during development: the published Stellar verifier accepts forged proofs
+
+RISC Zero's advisories GHSA-g6qg-9j8p-7j87 (November 2026) and GHSA-2hwm-f3w3-mqh4 (December 2026) describe flaws in the circuits of every release before 3.2.0. Each lets a prover produce a proof of a false statement, with any image ID and journal. The verifier contract's logic is not at fault, but a verifier built with an older release's parameters accepts such proofs. Nethermind's Stellar verifier, at its latest commit, embeds the parameters of 3.0.0. Deployed as published, it would have let anyone take `care_batch`'s whole balance, one day's batches at a time.
+
+`make zk` replaces that one file with the 3.2.0 parameters (`zk/verifier/parameters.json`: control root, BN254 control ID and verifying key, taken from the `risc0-circuit-recursion` 4.2.0 and `risc0-groth16` 3.0.7 crates). The verifier's selector is a hash of all of them. The script reads it from the deployed contract and requires `0x2f34b762`, the value RISC Zero published for 3.2.0. The prover is pinned to 3.2.0 and refuses to write a proof with another selector.
 
 ## Off-chain notes
 

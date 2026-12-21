@@ -58,6 +58,8 @@ sequenceDiagram
 
 11. **Cash-out.** A kader holding USDC cashes out through a Stellar anchor. The kader's wallet signs the anchor's SEP-10 challenge, opens the anchor's SEP-24 withdrawal form, and sends the USDC to the anchor's account with the memo it gives. The anchor then pays out in local currency. This runs against Stellar's test anchor, whose payout is simulated; a licensed rupiah partner is designed, not built.
 
+12. **Privacy mode.** `care_batch` is a second way to pay, for programs that must not show which patient was visited. Cards are enrolled in a Merkle tree kept off-chain, and the program's admin publishes only its root. Each card signs a challenge that covers `care_batch`, the kader, the day and that day's beacon. At the end of the day a RISC Zero program checks every tap and its card's place in the tree, and produces one Groth16 proof. `care_batch` has the proof verified on-chain and pays the kader the full tariff for each visit. The chain sees the kader, the day, the number of visits and one nullifier per visit, which stops a card from being paid twice in a day. This mode has no audit lottery and no outcome bonus, because both name the patient.
+
 Testnet policy: Rp 50.000 per visit, 70% at once, 50% of visits audited, a 120-second audit window, a Rp 100.000 bonus after one paid visit, caps of 5 TUSD per visit and 10 TUSD per bonus. The window and audit rate are short and high so one demo run shows every path within minutes. A real program would hold for days, audit a small share of visits and require a full course of treatment for the bonus.
 
 | | |
@@ -79,6 +81,7 @@ Screenshots from `make e2e`: the real web app on a Pixel 7 viewport, with Chrome
 | Fees paid by a self-hosted OpenZeppelin Relayer (fee bump) | **Real**, on testnet, hashes below. Optional `make relayer` runs OpenZeppelin Relayer 1.10.0 in Docker on this machine. The transaction's source pays nothing; the relayer's testnet account pays the fee |
 | USDC from Arc testnet into a grant's deposit address (Circle CCTP v2) | **Built, not yet run end to end.** `grant_receiver` and a care_program paid in Circle's testnet USDC are deployed on testnet (`make cctp`), and a simulation with a sample message passed the receiver's checks and reached Circle's MessageTransmitter. The burn on Arc waits for testnet USDC from Circle's faucet, and Circle's attestation service must be reachable |
 | Kader cash-out through an anchor (SEP-10 sign-in, SEP-24 withdrawal) | **Real protocol, simulated payout.** `make offramp` runs it against Stellar's public test anchor, `testanchor.stellar.org`. A card tap pays the kader in Circle's testnet USDC, the kader signs in with SEP-10, headless Chromium fills the anchor's form with fictional bank details, and the kader sends the USDC with the anchor's memo. The anchor reports the withdrawal completed with a test payout in US dollars: no rupiah or dollars move. The donor's testnet USDC is bought with friendbot XLM on the testnet DEX |
+| Privacy mode: a kader's batch of visits paid against one RISC Zero proof (`care_batch`) | **Real**, on testnet, hashes below. `make zk` proves three taps on this machine with RISC Zero 3.2.0 and Groth16, with no dev mode and no fake receipts. The verifier contract is Nethermind's, which is not audited, rebuilt with 3.2.0's parameters. Cards simulated: software authenticators. There is no web UI for this mode |
 | Per-grant deposit addresses (Protocol 30 muxed contract addresses) | **Real**, on testnet, hashes below. The donor is a throwaway testnet account. The contract keeps one pool: grant totals come from events, not from separate balances |
 | Rupiah tariff | **Real contract, self-operated feed.** `fx_oracle` is a SEP-40 contract on testnet. The operator posts the European Central Bank's USD/IDR reference rate, fetched from `api.frankfurter.dev`. No rupiah moves: the rate only sets how much TUSD a visit pays |
 | Reading a third-party oracle | **Real.** `make demo` also deploys `care_program` against Reflector's public SEP-40 FX feed on testnet and checks a EUR quote. That feed has no IDR |
@@ -104,6 +107,7 @@ Screenshots from `make e2e`: the real web app on a Pixel 7 viewport, with Chrome
 - `make` (on Windows use the npm scripts: `npm ci`, then `npm run <target>`)
 - Internet access to Stellar testnet, friendbot and `api.frankfurter.dev` (or set `USD_IDR_RATE`)
 - Optional: Docker with Compose, for `make relayer`
+- Optional, for `make zk`: Docker, [RISC Zero's tools](https://dev.risczero.com/api/zkvm/install) (`rzup install cargo-risczero 3.2.0`, `rzup install r0vm 3.2.0`), about 15 GB of disk for the builder and prover images, and 6 GB of free memory plus swap
 
 ```bash
 make check      # verifies versions and that testnet is reachable on protocol 30
@@ -133,7 +137,7 @@ It prints transaction hashes and explorer links, writes `deployments/testnet.jso
 ### Tests (no network)
 
 ```bash
-make test       # contract tests (50 care_program, 5 card_account, 5 patient_account, 4 grant_receiver, 6 function_allowlist, 2 fx_oracle, 1 webauthn), TypeScript typecheck, 29 vitest tests
+make test       # contract tests (50 care_program, 5 card_account, 5 patient_account, 4 grant_receiver, 6 function_allowlist, 8 care_batch, 2 fx_oracle, 1 webauthn), 8 tests of the batch statement, TypeScript typecheck, 31 vitest tests
 make lint       # cargo fmt --check, clippy -D warnings
 ```
 
@@ -145,6 +149,7 @@ make dev        # builds web/, serves console + relayer on http://localhost:8787
 make relayer    # optional, before make dev: fees paid by an OpenZeppelin Relayer in Docker
 make cctp       # optional: USDC from Arc testnet to a grant's address with Circle CCTP, then a paid visit
 make offramp    # optional: a kader cashes out a USDC visit payment at Stellar's test anchor (SEP-24, simulated payout)
+make zk         # optional: privacy mode, a batch of visits paid against one RISC Zero proof (about 20 minutes, needs make setup)
 ```
 
 Plug a USB security key into the same computer, open `http://localhost:8787` in Chrome or Edge, enroll the key, then record a visit. The Payouts tab runs audits and settlements, and the Outcomes tab attests outcomes. On an Android phone with the key in its USB-C port, forward the port over wireless debugging first (`adb reverse tcp:8787 tcp:8787`). Full checklists: [docs/hardware-run.md](docs/hardware-run.md). Check without hardware: keep `make dev` running and run `make e2e`.
@@ -238,6 +243,23 @@ Run of `make offramp` on 2026-12-21 (UTC) against the deployment above, with the
 | **Kader pays the anchor** 1.9 USDC with its memo (payment rounded down to cents) | [`224d75a2…a46d0ab1`](https://stellar.expert/explorer/testnet/tx/224d75a203934de5174189b8025d233eccb18d6df9788703f3e77091a46d0ab1) to [`GBN4NNCDGJO4XW4KQU3CBIESUJWFVBUZPOKUZHT7W7WRB7CWOA7BXVQF`](https://stellar.expert/explorer/testnet/account/GBN4NNCDGJO4XW4KQU3CBIESUJWFVBUZPOKUZHT7W7WRB7CWOA7BXVQF) |
 | Anchor's SEP-24 transaction | `4d29b920-4c50-447e-80ba-a113bf9d1c8f`: `completed`, 1.8 USD out (simulated), fee 0.1 USDC |
 
+### Privacy mode: a batch paid against one proof
+
+Run of `make zk` on 2026-12-21 (UTC) against the deployment above, with the same kader. Values, with the proof itself, in [deployments/zk-testnet.json](deployments/zk-testnet.json). The cards are software authenticators.
+
+| Item | Value |
+|------|-------|
+| RISC Zero Groth16 verifier (Nethermind's contract, 3.2.0 parameters, selector `0x2f34b762`) | [`CAUZ67AWA32I7W44WW5ATHVS344LBCLTAXE6PBUT6ZUBL5W4IDYGW4CX`](https://stellar.expert/explorer/testnet/contract/CAUZ67AWA32I7W44WW5ATHVS344LBCLTAXE6PBUT6ZUBL5W4IDYGW4CX), [`cf028076…243a481c`](https://stellar.expert/explorer/testnet/tx/cf028076fdfc2b929c42bcea58daec87109979869bb25bca70b02136243a481c) |
+| `care_batch`, tied to the `care_program` above | [`CCRXJQWBAUOVHEE6NO5TRTNZ25LCJVXCQNBMWMX2325HXU6ZU5UXEISZ`](https://stellar.expert/explorer/testnet/contract/CCRXJQWBAUOVHEE6NO5TRTNZ25LCJVXCQNBMWMX2325HXU6ZU5UXEISZ), [`64dc2c20…3bf75c3d`](https://stellar.expert/explorer/testnet/tx/64dc2c20a434112d029e565241f9a6fdcd99313fce01b678bae9e5843bf75c3d) |
+| Guest program it trusts (image ID) | `87620b4e59f5ef43cd3e2c36a611651556ffeeb282fed97f09bbf2d5b2d6942f` |
+| 100 TUSD to `care_batch` | [`1da89df0…82d2df59`](https://stellar.expert/explorer/testnet/tx/1da89df08e6663d8f800d50bd6df07cbedcabeacf5ccacafced62c8682d2df59) |
+| Root of a tree of 5 cards, published by the admin smart account | [`59973f49…9a3853e1`](https://stellar.expert/explorer/testnet/tx/59973f49f8b52dd735099c08b8d80dffc474445d6df013f2281a26389a3853e1) |
+| **Batch of 3 visits paid** (8.1610446 TUSD to the kader, network fee 82,256 stroops) | [`54132e07…e5bc4556`](https://stellar.expert/explorer/testnet/tx/54132e074035e6d027f09ccc174fc3109ebefae3c49941c2437351d4e5bc4556) |
+| Root revoked | [`6df1a968…2fd49cb4`](https://stellar.expert/explorer/testnet/tx/6df1a96848e35d9aa1847efad998609906877ce02ed707b1b72a86402fd49cb4) |
+| Proving, on 8 CPU threads with a 6 GB limit | 1,114,112 cycles; STARK 665 s, Groth16 261 s; 260 bytes |
+
+One batch of three visits cost 82,256 stroops in network fees. One visit in the public mode costs about 3 million (table above), most of it rent for the stored payout record, which a batch does not need.
+
 ### Real hardware runs
 
 Checklists in [docs/hardware-run.md](docs/hardware-run.md). The desktop run used the first version of the contract, `CACIBNRP46FCPXGXTAB2M2TUPYHLPCP34KU373VWLNR3RQYS74AOOTOS`, which paid a flat 3 TUSD per visit, before the beacon, audits and rupiah tariff. Its signed authenticatorData shows user present, no user verification, and signature counter 7.
@@ -281,8 +303,11 @@ Full self-review with findings and severities: [docs/security-notes.md](docs/sec
 | Someone else's card tapping for a patient enrolled through a caregiver | The patient account accepts only its registered caregivers' accounts as delegates (`UnknownDelegate`), and refuses an entry without one (`NoDelegates`) |
 | Using a patient account to authorize anything else | Its `__check_auth` allows only `record_visit_for` and `pass_audit_for` on its own program (`ContextNotAllowed`) |
 | The console's admin key used for more than enrollment | The program's admin is a smart account. The console's key signs only under the enrollment desk rule, whose `function_allowlist` policy allows `enroll` and `enroll_account` (`FunctionNotAllowed`), and which expires. The default rule refuses it (`UnvalidatedContext`). Checked on testnet by `make demo` |
+| Privacy mode: a made-up batch, or someone else's proof | The proof must verify for the guest's image ID and this exact kader, root, day, beacon and nullifiers (`InvalidProof`) |
+| Privacy mode: the same card paid twice in a day | One nullifier per card, contract and day (`NullifierUsed`), checked by the guest inside a batch and by the contract across batches |
+| Privacy mode: proofs forged with a flawed RISC Zero release | The verifier is built with the parameters of 3.2.0, the first release without the known forgeries, and `make zk` checks its selector (security notes R-05) |
 
-**Residual risk:** a tap proves the card was present, not that care happened. The audit only works if the auditor sees the patient hold the card, and the operator, auditors and clinicians are trusted roles (security notes F-01, F-13 to F-15). For a patient enrolled through a caregiver, the caregiver's tap stands in for the patient's, and the admin can change that patient's caregivers (F-17, F-18). Card and role revocation and a donor-controlled sweep are on the roadmap (F-02, F-03).
+**Residual risk:** a tap proves the card was present, not that care happened. The audit only works if the auditor sees the patient hold the card, and the operator, auditors and clinicians are trusted roles (security notes F-01, F-13 to F-15). For a patient enrolled through a caregiver, the caregiver's tap stands in for the patient's, and the admin can change that patient's caregivers (F-17, F-18). Privacy mode gives up the audit lottery and trusts the card tree the admin publishes (F-23). Card and role revocation and a donor-controlled sweep are on the roadmap (F-02, F-03).
 
 ## Privacy
 
@@ -290,7 +315,8 @@ Full self-review with findings and severities: [docs/security-notes.md](docs/sec
 - A WebAuthn key is generated per site, so the card's public key here does not link to its use on other sites.
 - For a patient enrolled through a caregiver, the handle is also linked on-chain to the patient's account and the caregiver's card account.
 - The link from handle to person exists only at the puskesmas. In this demo that is `app/data/patients.json`, which is gitignored and holds only fictional labels.
-- Limits: visit events and transactions publicly link a handle to a kader, a service code and timestamps, and an outcome attestation reveals that a handle finished TB treatment. Membership in a TB program is sensitive. Handle rotation and a ZK privacy mode are designed, not built (security notes F-04).
+- Limits: visit events and transactions publicly link a handle to a kader, a service code and timestamps, and an outcome attestation reveals that a handle finished TB treatment. Membership in a TB program is sensitive. Handle rotation is designed, not built (security notes F-04).
+- Privacy mode (`care_batch`) puts no handle, card key, signature or service code on-chain. Still visible: the kader, the day, how many visits were paid, and one nullifier per visit that cannot be linked to a card without the program's secret salt. Whoever runs the prover does see the cards and taps.
 
 ## Why Stellar
 
@@ -301,6 +327,7 @@ Full self-review with findings and severities: [docs/security-notes.md](docs/sec
 - **Custom accounts and delegated authorization.** A contract can be an account with its own `__check_auth`, and since Protocol 27 (CAP-71) an account can delegate to other accounts. Here a FIDO2 card is an account, and a patient's account delegates to a caregiver's card, without new keys for anyone and without XLM on either account.
 - **Smart accounts with context rules.** OpenZeppelin's smart account, as deployed by Smart Account Kit, gives one address several rules, each with its own signers, scope, expiry and policies. Here the program's admin is such an account. The console's key can only enroll patients, through a rule this repo's policy contract limits to two functions.
 - **Muxed contract addresses (Protocol 30).** One contract can hand out a deposit address per grant, and any wallet can pay it with a normal transfer. The grant ID travels in the token's event, with no extra contract code.
+- **Zero-knowledge proofs in a contract.** Soroban's BN254 host functions make a Groth16 check affordable inside an ordinary transaction. `care_batch` uses them, through a RISC Zero verifier contract, to pay for visits it never sees.
 - **Contract features used here:** constructors (`__constructor`), typed `#[contracterror]` codes, `#[contractevent]` events, the ledger PRNG, persistent storage with TTL extension, temporary storage for daily entries.
 
 ## Prior art
@@ -314,9 +341,8 @@ Positioning: Aid Assist pays people. Proof of Care pays for care, and the patien
 
 ## Designed, not built
 
-None of these exist in code yet. They are the product design around the flow above, and work on them continues in this order.
+This does not exist in code yet. It is part of the product design around the flow above.
 
-- A ZK privacy mode (RISC Zero batch proofs)
 - A rupiah payout through a licensed partner anchor. The anchor flow itself runs against Stellar's test anchor (`make offramp`). Crypto cannot be used as payment in Indonesia ([Warta Ekonomi, on OJK](https://wartaekonomi.co.id/read585866/ojk-tegaskan-kripto-tak-bisa-jadi-alat-pembayaran-di-indonesia)), so production would keep USDC in donor escrow and pay kader in rupiah through a licensed partner.
 
 ## Field notes
@@ -330,7 +356,7 @@ Conversations with a TB program holder, TB kader and puskesmas TB staff. Roles o
 ## Roadmap
 
 1. YubiKey runs on the current contract: desktop again, then Android over USB-C, then an NFC card once one is available.
-2. The remaining designed items above.
+2. The remaining designed item above.
 3. Contract: card and role revocation, a donor-controlled sweep, a lower bound on each payment, the patient's tap on outcome attestations (security notes F-02, F-03, F-13, F-15).
 4. Handle rotation per treatment episode.
 5. Pilot design with a TB program holder.
@@ -345,15 +371,18 @@ Conversations with a TB program holder, TB kader and puskesmas TB staff. Roles o
 | `contracts/patient_account/` | A patient's account that delegates to caregivers' card accounts (CAP-71), and its tests |
 | `contracts/grant_receiver/` | Receives USDC minted by Circle's CCTP and forwards it to a grant's deposit address, and its tests |
 | `contracts/function_allowlist/` | A context-rule policy for OpenZeppelin smart accounts: the rule's signers may call only listed functions. Built on soroban-sdk 28, as stellar-accounts 0.8.0 requires. Has its own tests |
+| `contracts/care_batch/` | Privacy mode: verifies a RISC Zero proof of a kader's batch of visits and pays it, and its tests |
+| `zk/` | The batch proof, a separate Cargo workspace: `core/` (the statement, with tests), `methods/` (the zkVM guest), `host/` (the prover, `zk-prove`), `verifier/parameters.json` (RISC Zero 3.2.0's verifier parameters), `bin/docker` (memory limit for the Groth16 step) |
 | `contracts/fx_oracle/` | SEP-40 USD/IDR price feed written by the operator, and its tests |
-| `app/src/` | `server.ts` (console + relayer), `webauthn.ts` (DER, SPKI, base64url, software authenticator), `stellar.ts` (RPC, clients, error and event decoding), `program.ts` (policy, rupiah helpers), `operator.ts` and `fx.ts` (beacon and rate upkeep), `delegation.ts` (account deployment and delegated calls), `grants.ts` (grant deposit addresses and totals), `ozrelayer.ts` (OpenZeppelin Relayer client), `cctp.ts` (Arc burn, attestation, Stellar receive), `smartaccount.ts` (the admin smart account: deploy, rules, calls signed under a rule), `anchor.ts` (SEP-1, SEP-10 and SEP-24 withdrawal) |
-| `app/scripts/` | `check.ts`, `setup.ts`, `demo.ts`, `relayer.ts`, `cctp.ts`, `offramp.ts` |
-| `app/test/` | vitest tests for `webauthn.ts`, `program.ts`, `grants.ts` and `cctp.ts` |
+| `app/src/` | `server.ts` (console + relayer), `webauthn.ts` (DER, SPKI, base64url, software authenticator), `stellar.ts` (RPC, clients, error and event decoding), `program.ts` (policy, rupiah helpers), `operator.ts` and `fx.ts` (beacon and rate upkeep), `delegation.ts` (account deployment and delegated calls), `grants.ts` (grant deposit addresses and totals), `ozrelayer.ts` (OpenZeppelin Relayer client), `cctp.ts` (Arc burn, attestation, Stellar receive), `smartaccount.ts` (the admin smart account: deploy, rules, calls signed under a rule), `anchor.ts` (SEP-1, SEP-10 and SEP-24 withdrawal), `zk.ts` (privacy mode: card tree, challenge, nullifiers, running the prover) |
+| `app/scripts/` | `check.ts`, `setup.ts`, `demo.ts`, `relayer.ts`, `cctp.ts`, `offramp.ts`, `zk.ts` |
+| `app/test/` | vitest tests for `webauthn.ts`, `program.ts`, `grants.ts`, `cctp.ts` and `zk.ts` |
 | `relayer/` | Docker Compose and config for the optional OpenZeppelin Relayer |
 | `web/` | Vite + TypeScript mobile web app, and `e2e/` virtual-authenticator test |
 | `deployments/testnet.json` | Public IDs and transaction hashes of the latest run (no secrets) |
 | `deployments/cctp-testnet.json` | Public IDs and hashes of the latest `make cctp` run (no secrets) |
 | `deployments/offramp-testnet.json` | Public IDs, hashes and the anchor's transaction ID of the latest `make offramp` run (no secrets, no anchor token) |
+| `deployments/zk-testnet.json` | Public IDs, hashes and the proof of the latest `make zk` run (no secrets, no card keys or salts) |
 | `docs/` | Hardware run checklist, security notes, screenshots |
 
 ## Builder

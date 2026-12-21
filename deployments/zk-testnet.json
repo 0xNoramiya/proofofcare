@@ -1,0 +1,46 @@
+{
+  "ranAt": "2026-12-21T20:48:47.126Z",
+  "network": "testnet",
+  "careProgram": "CCXDXR5QIQP6M2JPW7RLF73WEZRGATUNGBF64J4MYKCC3NFVZAGEEZ5J",
+  "verifier": {
+    "contractId": "CAUZ67AWA32I7W44WW5ATHVS344LBCLTAXE6PBUT6ZUBL5W4IDYGW4CX",
+    "wasmHash": "9b0c80a490dd43fe6ab917569f4bb6eddbf19945b5f14d6cb2139c7ca3fb6964",
+    "deployTx": "cf028076fdfc2b929c42bcea58daec87109979869bb25bca70b02136243a481c",
+    "repository": "https://github.com/NethermindEth/stellar-risc0-verifier",
+    "commit": "e8ff6ea202db195352c0141ecc533ff649393fe4",
+    "risc0Version": "3.2.0",
+    "selector": "2f34b762",
+    "ethnum": "1.5.3"
+  },
+  "careBatch": {
+    "contractId": "CCRXJQWBAUOVHEE6NO5TRTNZ25LCJVXCQNBMWMX2325HXU6ZU5UXEISZ",
+    "wasmHash": "ed557d8a1b292b988b11951365f6645c9ead7f53086b4065f3b7ed3dc7b237ba",
+    "imageId": "87620b4e59f5ef43cd3e2c36a611651556ffeeb282fed97f09bbf2d5b2d6942f",
+    "deployTx": "64dc2c20a434112d029e565241f9a6fdcd99313fce01b678bae9e5843bf75c3d",
+    "fundTx": "1da89df08e6663d8f800d50bd6df07cbedcabeacf5ccacafced62c8682d2df59"
+  },
+  "batch": {
+    "kader": "GBZEVKKZH4TS6T42NEC4QV4IT6UC74SRGX6TL4JSVC2MOZ57FFPLXQ22",
+    "day": "20808",
+    "cardRoot": "1521573044f20cad493ffb7e5aa527958c1688e12f1d2b7651d25be98e8a9f84",
+    "addRootTx": "59973f49f8b52dd735099c08b8d80dffc474445d6df013f2281a26389a3853e1",
+    "visits": 3,
+    "nullifiers": [
+      "33425756a450ffe9a9bb03f7ce7d5855c98bdadf345df0aa9134505a463476aa",
+      "b9e92b356f89913c71183d7973a25a86c74a6c18a6fe5f002b9542932b7e9438",
+      "471155511532626b99239f597f8af70b0d87fe78811bea87a830b791dc796cb0"
+    ],
+    "recordTx": "54132e074035e6d027f09ccc174fc3109ebefae3c49941c2437351d4e5bc4556",
+    "amount": "81610446",
+    "revokeRootTx": "6df1a96848e35d9aa1847efad998609906877ce02ed707b1b72a86402fd49cb4"
+  },
+  "proof": {
+    "imageId": "87620b4e59f5ef43cd3e2c36a611651556ffeeb282fed97f09bbf2d5b2d6942f",
+    "journalDigest": "b6f01f74b8c883c747a033a76f84cddf51ec1994d4e1328fd73fd32f5c0590f9",
+    "seal": "2f34b7621b22d2ddc7ab694680037ddd91e6f2021e462420844c7a211e125bc6d05a835821a7c5811b13aca59d72e267aeb49f7c4fc8a619c0859516ffd973d7c276f0ce130da5adf4037b522eaac046ad69be487444993d3dcdb39e173b62dcf731669e262efcd583614e5a7f0be35e788fc1d0902b0d30e1393d06e4444fac1d9c440d1a4c64fc3e6b73eef825e49aa07d7e392a8a5c138dcf67ecbf9fcbf20f769c7d14f82bec31f64fdcc1001fcccd1d4d824ddc686715ecfddfa8c686e98f89096a25a0d410adefce2feabe9b29f0d548dfb26bd05d83e962b47ce9f735cde44899024126146f646835fb43e6f70c6aaa1707bf3ccc4c03b8dd99f67641643ad364",
+    "cycles": 1114112,
+    "starkSeconds": 665.106154148,
+    "groth16Seconds": 260.732694896,
+    "risc0Zkvm": "3.2.0"
+  }
+}
