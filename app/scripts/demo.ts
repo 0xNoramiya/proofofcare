@@ -8,26 +8,22 @@
 //  5. swap the second kader in after signing: expect BadClientData
 //  6. summary; exit non-zero if any expectation failed
 import { randomBytes } from "node:crypto";
-import { BASE_FEE, TransactionBuilder, type Keypair, type Transaction } from "@stellar/stellar-sdk";
 import { keypairFromEnv, writeDeployment, type DemoRecord } from "../src/config.ts";
 import {
-  TESTNET,
   TxError,
   careProgramClient,
   decodeError,
   explorerContract,
   explorerTx,
-  rpcServer,
+  resendWithoutSimulation,
   signAndSubmit,
-  submit,
   tokenClient,
   type CareProgram,
   type Visit,
 } from "../src/stellar.ts";
 import { SoftwareAuthenticator, derToCompactLowS, toHex } from "../src/webauthn.ts";
-import { TARIFF, formatTusd, runSetup } from "./setup.ts";
-
-const SERVICE_TB_VISIT = 1;
+import { SERVICE_TB_VISIT, TARIFF, formatTusd } from "../src/program.ts";
+import { runSetup } from "./setup.ts";
 
 interface Check {
   name: string;
@@ -42,36 +38,6 @@ function expectThat(name: string, pass: boolean, detail: string): void {
 }
 
 type RecordVisitArgs = Parameters<CareProgram["record_visit"]>[0];
-
-/**
- * Re-sends a record_visit with the footprint and resources of an earlier,
- * successful one, skipping simulation, so the rejection lands on-chain as a
- * failed transaction anyone can inspect.
- */
-async function sendWithoutSimulation(relayer: Keypair, built: Transaction): Promise<TxError> {
-  const envelope = built.toEnvelope();
-  if (envelope.type !== "envelopeTypeTx" || envelope.v1.tx.ext.type !== "sorobanData") {
-    throw new Error("expected a prepared Soroban transaction");
-  }
-  const server = rpcServer();
-  const account = await server.getAccount(relayer.publicKey());
-  const tx = new TransactionBuilder(account, {
-    fee: BASE_FEE,
-    networkPassphrase: TESTNET.networkPassphrase,
-  })
-    .addOperation(envelope.v1.tx.operations[0]!)
-    .setSorobanData(envelope.v1.tx.ext.sorobanData)
-    .setTimeout(120)
-    .build();
-  tx.sign(relayer);
-  try {
-    await submit(server, tx);
-  } catch (err) {
-    if (err instanceof TxError && err.hash) return err;
-    throw err;
-  }
-  throw new Error("replayed transaction unexpectedly succeeded");
-}
 
 async function main(): Promise<void> {
   console.log("== Proof of Care demo: fresh deployment on Stellar testnet ==\n");
@@ -144,7 +110,7 @@ async function main(): Promise<void> {
   );
   let replayRejectedTx: string | undefined;
   if (visitTx.built) {
-    const failed = await sendWithoutSimulation(relayer, visitTx.built);
+    const failed = await resendWithoutSimulation(relayer, visitTx.built);
     replayRejectedTx = failed.hash;
     const onChain = failed.decoded ? decodeError(failed.decoded.detail, spec) : undefined;
     console.log(`    failed tx ${failed.hash}`);

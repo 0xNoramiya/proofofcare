@@ -162,6 +162,39 @@ export async function submitOperation(
   return submit(server, tx);
 }
 
+/**
+ * Re-sends the operation of an already prepared Soroban transaction with the
+ * same footprint and resources but a fresh sequence number, skipping
+ * simulation. Used to put an expected rejection (a replay) on-chain as a
+ * failed transaction anyone can inspect. Resolves to the failure.
+ */
+export async function resendWithoutSimulation(source: Keypair, prepared: Transaction): Promise<TxError> {
+  const envelope = prepared.toEnvelope();
+  if (envelope.type !== "envelopeTypeTx" || envelope.v1.tx.ext.type !== "sorobanData") {
+    throw new Error("expected a prepared Soroban transaction");
+  }
+  const operation = envelope.v1.tx.operations[0];
+  if (!operation) throw new Error("prepared transaction has no operation");
+  const server = rpcServer();
+  const account = await server.getAccount(source.publicKey());
+  const tx = new TransactionBuilder(account, {
+    fee: BASE_FEE,
+    networkPassphrase: TESTNET.networkPassphrase,
+  })
+    .addOperation(operation)
+    .setSorobanData(envelope.v1.tx.ext.sorobanData)
+    .setTimeout(120)
+    .build();
+  tx.sign(source);
+  try {
+    await submit(server, tx);
+  } catch (err) {
+    if (err instanceof TxError && err.hash) return err;
+    throw err;
+  }
+  throw new Error("re-sent transaction unexpectedly succeeded");
+}
+
 export async function friendbot(server: rpc.Server, address: string): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     const res = await fetch(`${TESTNET.friendbotUrl}/?addr=${encodeURIComponent(address)}`);

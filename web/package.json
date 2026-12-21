@@ -7,9 +7,13 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
+    "e2e": "tsx e2e/virtual-authenticator.ts"
   },
   "devDependencies": {
+    "@types/node": "^22.20.8",
+    "playwright": "^1.66.1",
+    "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vite": "^8.4.5"
   }

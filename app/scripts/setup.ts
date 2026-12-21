@@ -33,23 +33,8 @@ import {
   submitOperation,
   tokenClient,
 } from "../src/stellar.ts";
+import { PROGRAM_FUNDING, TARIFF, TOKEN_CODE, TOKEN_DECIMALS, formatTusd } from "../src/program.ts";
 import { sha256, toHex } from "../src/webauthn.ts";
-
-export const TOKEN_CODE = "TUSD";
-export const TOKEN_DECIMALS = 7;
-/** 3 TUSD per visit. */
-export const TARIFF = 30_000_000n;
-/** 1000 TUSD in the program. */
-export const PROGRAM_FUNDING = 10_000_000_000n;
-
-export function formatTusd(stroops: bigint): string {
-  const sign = stroops < 0n ? "-" : "";
-  const abs = stroops < 0n ? -stroops : stroops;
-  const whole = abs / 10n ** BigInt(TOKEN_DECIMALS);
-  const frac = (abs % 10n ** BigInt(TOKEN_DECIMALS)).toString().padStart(TOKEN_DECIMALS, "0");
-  const trimmed = frac.replace(/0+$/, "");
-  return `${sign}${whole}${trimmed ? `.${trimmed}` : ""} ${TOKEN_CODE}`;
-}
 
 type Log = (line: string) => void;
 
