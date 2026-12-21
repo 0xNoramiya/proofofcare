@@ -63,7 +63,7 @@ Screenshots from `make e2e`: the real web app on a Pixel 7 viewport, with Chrome
 | Patient card in `make demo` | **Simulated.** A software P-256 authenticator in Node that emits the same bytes as a U2F key over NFC. |
 | Patient card in `make e2e` | **Simulated.** Chrome's virtual authenticator driving the real web UI twice: U2F over NFC on a phone viewport, then CTAP2 over USB on a desktop viewport. |
 | NFC card on a real phone | **Not tested on hardware.** No NFC card was available. NFC is covered only by Chrome's virtual NFC authenticator in `make e2e`. |
-| USB security key (YubiKey) in a desktop browser | **Real.** A YubiKey over USB, in a Windows desktop browser, enrolled and signed a visit that paid the kader on testnet. The replay failed on-chain. Hashes in "Real hardware runs" below. |
+| USB security key (YubiKey) in a desktop browser | **Real.** A YubiKey over USB, in Chrome on Windows, enrolled and signed a visit that paid the kader on testnet. The replay failed on-chain. Hashes in "Real hardware runs" below. |
 | YubiKey over USB-C on an Android phone | **Planned.** Checklist in [docs/hardware-run.md](docs/hardware-run.md). |
 | Console and relayer server | **Real code**, local development server without login (binds to 127.0.0.1). |
 | Patients | **Fictional** labels ("Patient A") and random handles. |
@@ -138,7 +138,7 @@ Checklists in [docs/hardware-run.md](docs/hardware-run.md). The desktop run used
 
 | Item | YubiKey over USB, Windows desktop | YubiKey over USB-C, Android phone |
 |------|-----------------------------------|-----------------------------------|
-| Browser | Desktop browser on Windows, `http://localhost:8787` | _pending_ |
+| Browser | Chrome on Windows, `http://localhost:8787` (also tried in Edge; the hashes below are from Chrome) | _pending_ |
 | `care_program` contract | [`CACIBNRP…AOOTOS`](https://stellar.expert/explorer/testnet/contract/CACIBNRP46FCPXGXTAB2M2TUPYHLPCP34KU373VWLNR3RQYS74AOOTOS) | _pending_ |
 | Enroll | [`b694ba16…35761a75`](https://stellar.expert/explorer/testnet/tx/b694ba163cda881272dca1fc89e8f01a8537847a549fadc9f4238c9b35761a75) | _pending_ |
 | Paid visit | [`3b273183…3f16c790`](https://stellar.expert/explorer/testnet/tx/3b27318300d9584e6f99abe48d748f551481d2197a10ced770da8b8b3f16c790) (3 TUSD) | _pending_ |
@@ -208,7 +208,11 @@ None of these exist in code. They are the product design around the one flow abo
 
 ## Field notes
 
-_Placeholder._ Notes from interviews with a TB program holder and a kader will be added here. They will contain no patient data.
+Conversations with a TB program holder, TB kader and puskesmas TB staff. Roles only: no names, no patient data.
+
+- **How kader are paid today:** a flat amount per month. A visit is evidenced only by a signature and a photo.
+- **What a verified tap changes:** payment can follow each visit as soon as proof of care is established, instead of a flat monthly amount.
+- **Reaction to the card or key tap:** the concept was not yet fully clear to them, but they considered the patient's tap better evidence than a photo and a signature alone.
 
 ## Roadmap
 
