@@ -27,16 +27,20 @@ function readEnvFile(): Record<string, string> {
   );
 }
 
-/** Creates a resource, or accepts that it already exists. */
-async function ensure(what: string, create: () => Promise<unknown>, exists: () => Promise<unknown>): Promise<void> {
-  try {
-    await create();
-    console.log(`    ${what}: registered`);
-  } catch (err) {
-    if (!(err instanceof OzRelayerError) || err.status >= 500) throw err;
-    await exists();
-    console.log(`    ${what}: already registered`);
-  }
+/**
+ * Creates a resource unless it is already there. Redis keeps it across restarts,
+ * and the relayer answers a duplicate signer with a plain HTTP 500.
+ */
+async function ensure(what: string, create: () => Promise<unknown>, get: () => Promise<unknown>): Promise<void> {
+  const found = await get().then(
+    () => true,
+    (err: unknown) => {
+      if (err instanceof OzRelayerError && err.status === 404) return false;
+      throw err;
+    },
+  );
+  if (!found) await create();
+  console.log(`    ${what}: ${found ? "already registered" : "registered"}`);
 }
 
 async function main(): Promise<void> {
