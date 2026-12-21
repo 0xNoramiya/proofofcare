@@ -104,6 +104,8 @@ async function runFlow(browser: Browser, transport: Transport, screenshots: bool
   await page.getByRole("link", { name: /Payouts and audits/ }).click();
   const row = page.locator(".payout").first();
   await row.waitFor({ timeout: 30_000 });
+  // The grants panel loads separately; wait for it so screenshots show it filled.
+  await page.locator(".grant-address").first().waitFor({ timeout: 30_000 });
   check(transport, "payout listed for this patient", (await row.locator(".choice-label").textContent()) === label, label);
   if (drawn) {
     check(transport, "visit drawn for audit", (await row.getAttribute("data-status")) === "audit");
@@ -130,7 +132,6 @@ async function runFlow(browser: Browser, transport: Transport, screenshots: bool
   }
   check(transport, "payout row shows Released", (await row.getAttribute("data-status")) === "Released");
   const grantAddress = page.locator(".grant-address").first();
-  await grantAddress.waitFor({ timeout: 30_000 });
   const w = (await grantAddress.textContent()) ?? "";
   check(transport, "grants listed with muxed contract deposit addresses", w.startsWith("W"), `${w.slice(0, 12)}…`);
   await shot("payouts");
