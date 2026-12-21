@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# "bash" adds pipefail, so a failure on the left of a pipe fails the step.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   contract:
     name: Contract (fmt, clippy, tests, Wasm build)
@@ -75,6 +80,9 @@ jobs:
   guest:
     name: RISC Zero guest (image ID from source)
     runs-on: ubuntu-latest
+    env:
+      RISC0_RUST_VERSION: 1.97.0
+      RISC0_RUST_SHA256: 100b597d605b706bec94e1d32bfaaf5851df8d75173f986d4b56a3e90916be53
     steps:
       - uses: actions/checkout@v7
       - name: Install the Rust toolchain pinned in rust-toolchain.toml
@@ -82,6 +90,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: zk
+      # risc0-build reads this toolchain's version to choose compiler flags. The
+      # guest itself is compiled inside RISC Zero's builder image.
+      - name: Install RISC Zero's Rust toolchain
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/rust.tgz" "https://github.com/risc0/rust/releases/download/r0.${RISC0_RUST_VERSION}/rust-toolchain-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${RISC0_RUST_SHA256}  $RUNNER_TEMP/rust.tgz" | sha256sum -c -
+          dir="$HOME/.risc0/toolchains/v${RISC0_RUST_VERSION}-rust-x86_64-unknown-linux-gnu"
+          mkdir -p "$dir"
+          tar xzf "$RUNNER_TEMP/rust.tgz" -C "$dir"
       - name: Rebuild the guest and compare its image ID with the deployed one
         working-directory: zk
         run: |

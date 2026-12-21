@@ -314,6 +314,7 @@ A refusal inside an account's `__check_auth` reaches the caller as `Error(Auth, 
 | `make check` fails on Stellar CLI | Install 30.0.1 or newer: https://developers.stellar.org/docs/tools/cli/install-cli |
 | `error: target wasm32v1-none not found`, or `make check` reports a different rustc | `rustup toolchain install` in the repo (installs the pinned toolchain) |
 | CI warns that a built Wasm differs from `deployments/testnet.json` | A contract changed since the last deployment. Run `make demo` and commit the new `deployments/testnet.json` |
+| CI warns that the guest differs from the one the deployed `care_batch` trusts | `zk/core` or `zk/methods` changed since the last `make zk`. Run it and commit the new `deployments/zk-testnet.json` |
 | Friendbot errors or HTTP 5xx during setup | Testnet or friendbot is busy. Setup retries 3 times. Wait a minute and rerun |
 | Setup fails fetching the USD/IDR rate | `api.frankfurter.dev` unreachable. Rerun later, or set `USD_IDR_RATE` (for example `USD_IDR_RATE=16500`) |
 | `TRY_AGAIN_LATER` or slow confirmations | Handled with retries and polling for up to 120 s. Rerun if it still times out |
