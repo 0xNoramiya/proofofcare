@@ -1,8 +1,8 @@
 # Security notes: care_program self-review
 
-Scope: `contracts/care_program/src/` (`lib.rs`, `webauthn.rs`, `oracle.rs`), `contracts/webauthn/` (the assertion checks and base64url, shared), `contracts/card_account/`, `contracts/patient_account/` and `contracts/fx_oracle/`, plus the off-chain pieces that hold keys (`app/src/server.ts`, `app/src/delegation.ts`, `app/src/ozrelayer.ts`, `app/src/operator.ts`, `app/scripts/setup.ts`, `app/scripts/relayer.ts`). This is a self-review by the author, written the way an external audit report would be. It is not an independent audit.
+Scope: `contracts/care_program/src/` (`lib.rs`, `webauthn.rs`, `oracle.rs`), `contracts/webauthn/` (the assertion checks and base64url, shared), `contracts/card_account/`, `contracts/patient_account/`, `contracts/grant_receiver/` and `contracts/fx_oracle/`, plus the off-chain pieces that hold keys (`app/src/server.ts`, `app/src/delegation.ts`, `app/src/ozrelayer.ts`, `app/src/cctp.ts`, `app/src/operator.ts`, `app/scripts/setup.ts`, `app/scripts/relayer.ts`, `app/scripts/cctp.ts`). This is a self-review by the author, written the way an external audit report would be. It is not an independent audit.
 
-Method: line-by-line reading against the specification, a threat model per caller and per role, and the unit tests: 50 in `contracts/care_program/src/test.rs` plus one against the built Wasm, 5 in `card_account`, 5 in `patient_account`. Each claim marked "tested" has a named test.
+Method: line-by-line reading against the specification, a threat model per caller and per role, and the unit tests: 50 in `contracts/care_program/src/test.rs` plus one against the built Wasm, 5 in `card_account`, 5 in `patient_account`, 4 in `grant_receiver`. Each claim marked "tested" has a named test.
 
 ## Summary
 
@@ -29,6 +29,7 @@ Method: line-by-line reading against the specification, a threat model per calle
 | F-19 | A `card_account` authorizes whatever payload its card signs | Low | Accepted |
 | F-20 | Grant deposits are pooled; per-grant totals are off-chain accounting | Informational | Accepted |
 | F-21 | The OpenZeppelin Relayer holds a hot key and pays any transaction the console sends it | Informational (dev tool) | Bound to 127.0.0.1 |
+| F-22 | USDC can stay in `grant_receiver` if a burn does not name it as destination caller | Low | Documented; the script always sets it |
 | R-01 | Token error codes aliased contract error codes | Fixed during development | `TransferFailed` (code 11) |
 | R-02 | The audit draw could be retried until it came out "not drawn" | Fixed during development | Draw hidden and cost-neutral |
 | R-03 | A wrong oracle price could pay the whole program out in one visit | Fixed during development | `PriceOutOfBounds` (code 27) |
@@ -195,6 +196,10 @@ A transfer to a grant's deposit address (the program's address muxed with the gr
 ### F-21 The OpenZeppelin Relayer setup (Informational, development tool)
 
 `make relayer` registers the relayer's Stellar secret through the relayer's API as a `plain` signer. The relayer keeps it in Redis, encrypted with `OZ_RELAYER_STORAGE_KEY`, and `relayer/.env` holds both the secret and the API key (mode 0600, gitignored). The relayer's port is published on 127.0.0.1 only. Anyone with the API key can have the relayer fee-bump any signed transaction, up to `max_fee` (1 XLM) each, until its testnet balance is gone. The relayer pays fees only: it holds no role in the program and no TUSD. Recommendations for a hosted setup: a KMS signer instead of a plain key, a policy that limits fee bumps to transactions calling this program, and monitoring of the fee account.
+
+### F-22 A burn must name `grant_receiver` as its destination caller (Low)
+
+`grant_receiver.receive` is open to anyone: Circle's attestation is what authorizes the mint, and the receiver forwards only to its own program's grant addresses, only the amount minted in that call. A burn that names the receiver as mint recipient but leaves `destinationCaller` empty lets anyone submit the message to Circle's MessageTransmitter directly. The USDC is then minted to the receiver without being forwarded, and the receiver has no function that moves it. `make cctp` always sets `destinationCaller` to the receiver, so only the receiver can submit the message. A donor-facing tool that builds burns must do the same. A sweep to a chosen grant, by the program's admin, would make such funds recoverable.
 
 ### R-01 Resolved during development: token error codes aliased contract errors
 

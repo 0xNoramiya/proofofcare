@@ -54,6 +54,8 @@ sequenceDiagram
 9. **Caregiver delegation.** A patient who cannot tap, such as a young child or someone too ill, can be enrolled through a caregiver's card. The caregiver's card becomes a `card_account`, a Stellar custom account whose `__check_auth` verifies one WebAuthn assertion. The patient gets a `patient_account` that checks no signature itself: it delegates to its registered caregivers' accounts using Protocol 27 delegated authorization (CAP-71), and it authorizes only `record_visit_for` and `pass_audit_for` on its own program. `record_visit_for` runs the same checks and pays the same way as `record_visit`, then requires the patient account's authorization of the visit. The relayer still pays the fee. Audits work the same way: the auditor and the caregiver's tap together.
 10. **Per-grant deposit addresses.** Each grant has its own deposit address: the program's contract address with the grant ID attached, a muxed contract address (`W...`, Protocol 30). A donor sends TUSD to it with an ordinary token transfer from any Stellar wallet. The program receives the funds, and the token's `transfer` event carries the grant ID (`to_muxed_id`), so anyone can total each grant's deposits from public events. The console's Payouts page lists them.
 
+    USDC from other chains reaches the same addresses through Circle's CCTP. A donor burns USDC on Arc testnet and names this repo's `grant_receiver` contract on Stellar as the mint recipient, with the grant's address in the burn's hook data. Once Circle attests the burn, anyone submits it to `grant_receiver.receive`. That call has Circle's MessageTransmitter mint the USDC and forwards exactly the minted amount to the grant's address. Circle's own forwarder contract on Stellar rejects `W...` recipients (it was built with an SDK that predates them, checked in a local test against its deployed Wasm), which is why the receiver exists. The receiver accepts only its program's grant addresses.
+
 Testnet policy: Rp 50.000 per visit, 70% at once, 50% of visits audited, a 120-second audit window, a Rp 100.000 bonus after one paid visit, caps of 5 TUSD per visit and 10 TUSD per bonus. The window and audit rate are short and high so one demo run shows every path within minutes. A real program would hold for days, audit a small share of visits and require a full course of treatment for the bonus.
 
 | | |
@@ -73,6 +75,7 @@ Screenshots from `make e2e`: the real web app on a Pixel 7 viewport, with Chrome
 | Daily beacon, one paid visit per patient per day, split payout, audit lottery, possession check by a second tap, settlement, outcome bonus | **Real**, on testnet, hashes below |
 | Caregiver delegation (Protocol 27, CAP-71): patient account, caregiver card account, visit and audit through the caregiver's tap | **Real**, on testnet, hashes below. Cards simulated: a software authenticator in `make demo`, Chrome's virtual USB key in `make e2e`. Not yet run with a hardware key |
 | Fees paid by a self-hosted OpenZeppelin Relayer (fee bump) | **Real**, on testnet, hashes below. Optional `make relayer` runs OpenZeppelin Relayer 1.10.0 in Docker on this machine. The transaction's source pays nothing; the relayer's testnet account pays the fee |
+| USDC from Arc testnet into a grant's deposit address (Circle CCTP v2) | **Built, not yet run end to end.** `grant_receiver` and a care_program paid in Circle's testnet USDC are deployed on testnet (`make cctp`), and a simulation with a sample message passed the receiver's checks and reached Circle's MessageTransmitter. The burn on Arc waits for testnet USDC from Circle's faucet, and Circle's attestation service must be reachable |
 | Per-grant deposit addresses (Protocol 30 muxed contract addresses) | **Real**, on testnet, hashes below. The donor is a throwaway testnet account. The contract keeps one pool: grant totals come from events, not from separate balances |
 | Rupiah tariff | **Real contract, self-operated feed.** `fx_oracle` is a SEP-40 contract on testnet. The operator posts the European Central Bank's USD/IDR reference rate, fetched from `api.frankfurter.dev`. No rupiah moves: the rate only sets how much TUSD a visit pays |
 | Reading a third-party oracle | **Real.** `make demo` also deploys `care_program` against Reflector's public SEP-40 FX feed on testnet and checks a EUR quote. That feed has no IDR |
@@ -125,7 +128,7 @@ It prints transaction hashes and explorer links, writes `deployments/testnet.jso
 ### Tests (no network)
 
 ```bash
-make test       # contract tests (50 care_program, 5 card_account, 5 patient_account, 2 fx_oracle, 1 webauthn), TypeScript typecheck, 25 vitest tests
+make test       # contract tests (50 care_program, 5 card_account, 5 patient_account, 4 grant_receiver, 2 fx_oracle, 1 webauthn), TypeScript typecheck, 29 vitest tests
 make lint       # cargo fmt --check, clippy -D warnings
 ```
 
@@ -135,6 +138,7 @@ make lint       # cargo fmt --check, clippy -D warnings
 make setup      # fresh deployment for the web app
 make dev        # builds web/, serves console + relayer on http://localhost:8787
 make relayer    # optional, before make dev: fees paid by an OpenZeppelin Relayer in Docker
+make cctp       # optional: USDC from Arc testnet to a grant's address with Circle CCTP, then a paid visit
 ```
 
 Plug a USB security key into the same computer, open `http://localhost:8787` in Chrome or Edge, enroll the key, then record a visit. The Payouts tab runs audits and settlements, and the Outcomes tab attests outcomes. On an Android phone with the key in its USB-C port, forward the port over wireless debugging first (`adb reverse tcp:8787 tcp:8787`). Full checklists: [docs/hardware-run.md](docs/hardware-run.md). Check without hardware: keep `make dev` running and run `make e2e`.
@@ -283,7 +287,6 @@ Positioning: Aid Assist pays people. Proof of Care pays for care, and the patien
 
 None of these exist in code yet. They are the product design around the flow above, and work on them continues in this order.
 
-- USDC from other chains into a grant's deposit address with Circle's CCTP
 - Smart Account Kit context rules
 - A ZK privacy mode (RISC Zero batch proofs)
 - A rupiah off-ramp through a licensed partner. Crypto cannot be used as payment in Indonesia ([Warta Ekonomi, on OJK](https://wartaekonomi.co.id/read585866/ojk-tegaskan-kripto-tak-bisa-jadi-alat-pembayaran-di-indonesia)), so production would keep USDC in donor escrow and pay kader in rupiah through a licensed partner.
@@ -312,12 +315,15 @@ Conversations with a TB program holder, TB kader and puskesmas TB staff. Roles o
 | `contracts/webauthn/` | WebAuthn assertion checks and base64url, shared by `care_program` and `card_account` |
 | `contracts/card_account/` | A FIDO2 card as a Stellar custom account, and its tests |
 | `contracts/patient_account/` | A patient's account that delegates to caregivers' card accounts (CAP-71), and its tests |
+| `contracts/grant_receiver/` | Receives USDC minted by Circle's CCTP and forwards it to a grant's deposit address, and its tests |
 | `contracts/fx_oracle/` | SEP-40 USD/IDR price feed written by the operator, and its tests |
-| `app/src/` | `server.ts` (console + relayer), `webauthn.ts` (DER, SPKI, base64url, software authenticator), `stellar.ts` (RPC, clients, error and event decoding), `program.ts` (policy, rupiah helpers), `operator.ts` and `fx.ts` (beacon and rate upkeep), `delegation.ts` (account deployment and delegated calls), `grants.ts` (grant deposit addresses and totals) |
-| `app/scripts/` | `check.ts`, `setup.ts`, `demo.ts` |
-| `app/test/` | vitest tests for `webauthn.ts` and `program.ts` |
+| `app/src/` | `server.ts` (console + relayer), `webauthn.ts` (DER, SPKI, base64url, software authenticator), `stellar.ts` (RPC, clients, error and event decoding), `program.ts` (policy, rupiah helpers), `operator.ts` and `fx.ts` (beacon and rate upkeep), `delegation.ts` (account deployment and delegated calls), `grants.ts` (grant deposit addresses and totals), `ozrelayer.ts` (OpenZeppelin Relayer client), `cctp.ts` (Arc burn, attestation, Stellar receive) |
+| `app/scripts/` | `check.ts`, `setup.ts`, `demo.ts`, `relayer.ts`, `cctp.ts` |
+| `app/test/` | vitest tests for `webauthn.ts`, `program.ts`, `grants.ts` and `cctp.ts` |
+| `relayer/` | Docker Compose and config for the optional OpenZeppelin Relayer |
 | `web/` | Vite + TypeScript mobile web app, and `e2e/` virtual-authenticator test |
 | `deployments/testnet.json` | Public IDs and transaction hashes of the latest run (no secrets) |
+| `deployments/cctp-testnet.json` | Public IDs and hashes of the latest `make cctp` run (no secrets) |
 | `docs/` | Hardware run checklist, security notes, screenshots |
 
 ## Builder
