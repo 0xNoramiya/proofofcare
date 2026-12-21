@@ -33,6 +33,7 @@ make e2e          # terminal 2: a virtual NFC card, then a virtual USB key, thro
 5. **Replay this signature**. Expected: **Rejected: NonceUsed (#3)** with the failed transaction.
 6. **Payouts / Pembayaran**. If the visit was drawn, click **Patient taps for the auditor** and touch the key again within the 120-second window. Expected: **Audit passed: released ...**. If it was not drawn, wait for the window to end and click **Settle**. Expected: **Released ... to the kader**.
 7. **Outcomes / Hasil**, click **Cured** for that patient. Expected: **Bonus paid: ...**.
+8. Caregiver delegation. **Enroll / Daftarkan**, then **Enroll with a caregiver's card**, and touch the key: here the key plays the caregiver's card. The page shows **Enrolled as Patient Y** with the patient's account and the caregiver's card account. Then repeat steps 4 to 6 for Patient Y: the patient is marked "caregiver's card", and the same key taps for the visit and, if drawn, for the audit.
 
 A patient can have one paid visit per UTC day (`DailyLimit`). To repeat the run on the same day, enroll the key again as a new patient.
 
@@ -65,7 +66,7 @@ adb reverse tcp:8787 tcp:8787           # phone's localhost:8787 now reaches the
 
 1. Plug the YubiKey into the phone's USB-C port.
 2. In Chrome on the phone, open **http://localhost:8787**. You should see the program contract in the footer.
-3. Follow steps 3 to 7 of run 2. When Android shows the security key sheet, choose the USB security key option if it asks, then touch the key.
+3. Follow steps 3 to 8 of run 2. When Android shows the security key sheet, choose the USB security key option if it asks, then touch the key.
 
 ## 4. Record the result
 

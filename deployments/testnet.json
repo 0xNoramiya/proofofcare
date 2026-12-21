@@ -3,28 +3,28 @@
   "rpcUrl": "https://soroban-testnet.stellar.org",
   "networkPassphrase": "Test SDF Network ; September 2015",
   "explorer": "https://stellar.expert/explorer/testnet",
-  "deployedAt": "2026-12-21T16:08:48.624Z",
+  "deployedAt": "2026-12-21T18:17:43.628Z",
   "rpId": "localhost",
   "origin": "http://localhost:8787",
   "accounts": {
-    "admin": "GDKTBDGK6FNWU6XGXCXKM4FXIULBVERJMF2J5IFX7F3ZNXFZKLNYJEMJ",
-    "operator": "GC6NGGNH5J44HTG25TBWHCEZBVF7MVT3ND6WZTZQA7Z63N5ZHBSP36WK",
-    "relayer": "GDTUNKLUWWD57NUH2HYAFPHSYLDIS2YZWSJ5ZJE6ZBRVGV4FW5CMQMON",
-    "issuer": "GDCD3E5W6ZJJDJTGDYUNJ5QMNHCG3NJP5GB5ERFZQBORU64M6XWWCLJF",
-    "kader": "GCEGOCB5EY6RA3J7K4O52CRQ6OADOKYFZXUYYJ4HDTICWDOZNSUEEQAH",
-    "kader2": "GADR7MQLF665HDAQYE7IENDAIUPDU7FI5XQY3F5ZWCOEVDRGBPZW43O7",
-    "auditor": "GDEARITBM37663KW74TAWJ2BBGSQBMY6G6EPIQFET6RHCFGXP5OCHIU6",
-    "clinician": "GAVQWR6D3AE6W245XENDD2NE2OZOOZAEYPZXA7ORZKIPHDGOTR7NXN2Z"
+    "admin": "GBPJZUWE2TEYSBOYCHZSBQJT3J6AWVYFJKZD5774J2FCOVW6HIPDWQZ4",
+    "operator": "GAMCUHYFZGYTHOY762VIRB7HBLEWP7HFSL76BZOBB4NTHQCZIMU73HRX",
+    "relayer": "GBMK6G5DNDLU64LBOG2D2ZEDCCCYGB2X3AZKHHQBB5KCBM45RCM4WXR3",
+    "issuer": "GC2DZFPX2AELOKVNTJVHXPWKR6SBRW4GHSEQBNFSANV5A2IEKYFRFN3H",
+    "kader": "GAOMINZGOEP2JOENYJ7HOOJ5OS7QVR7WC36G3FCW77FE7ZFHGLRDQOBL",
+    "kader2": "GBAGFRW3J4TS7UPPTFHN3YXBL263YTWHPN6UQOIQLRWTTUCUB5XSV72U",
+    "auditor": "GCEW3OCMIUCGKRC6VWEOPSMRGLC23CCYYX3ITX2PHFA6V5476V2QXJSZ",
+    "clinician": "GC37GRHHPQDQYLDHYHB2FR6ALMVN4NQTF3YMBG7VNW3ST7JNMTVVEHEX"
   },
   "token": {
     "code": "TUSD",
-    "issuer": "GDCD3E5W6ZJJDJTGDYUNJ5QMNHCG3NJP5GB5ERFZQBORU64M6XWWCLJF",
-    "contractId": "CBMSJGBKWOUEOWOQGVMXEOIV4LSFNOAUABUTORMFXEWOXWALIMKOVOJL",
+    "issuer": "GC2DZFPX2AELOKVNTJVHXPWKR6SBRW4GHSEQBNFSANV5A2IEKYFRFN3H",
+    "contractId": "CDZMQBCSITV5ID3DOBPWVQVJ42IGU72WTGIM6DP6CYDQ2YRPXDKOSNMP",
     "decimals": 7
   },
   "careProgram": {
-    "contractId": "CDWT7Q2WOE6BD4GYSYVQ7FVX44764RA57JW5Q3TPWUWH7PIQDZFZX73K",
-    "wasmHash": "b4cc806378ad77a0f33a77ae35192057085b1295cbbafe68ee3477fb0218b741",
+    "contractId": "CB2FMEMLZ4OJOOSZHPOH3ZFM5DWK2NKI7TD6S5P7BYY3BCDT7YDUF5ZP",
+    "wasmHash": "aec88e5a6634bb2f3598238ce80ffe18961703fe7a3e341ecae16f333ddd869b",
     "rpIdHash": "49960de5880e8c687434170f6476605b8fe4aeb9a28632c7995cf3ba831d9763",
     "policy": {
       "tariffFiat": "50000",
@@ -39,8 +39,12 @@
       "maxBonusPayout": "100000000"
     }
   },
+  "accountWasm": {
+    "cardAccount": "2e86eecb69b3b948c084eef352c09850b9fd1b0abd71b725cc769d4569cafb23",
+    "patientAccount": "7acd129714deced10798930a7231623bad779458435e0801d2274fc91d307174"
+  },
   "fxOracle": {
-    "contractId": "CAB5S7WRZTH75H7OVQHAQUJRNBYCCC4XT67WONIOKXMIHNQFKSX5RRP3",
+    "contractId": "CCWPWG3K4KFLTUMVXYLWUTYVFDRBME4K7XTNEZLSIENJNSN7M2ARQULJ",
     "wasmHash": "137bdb43e77701a2b1cbde1a1590a7c1844b24f0a08ff79b759077d447bb99b6",
     "base": "USD",
     "decimals": 14,
@@ -49,73 +53,126 @@
       "date": "2026-12-21",
       "source": "ECB via frankfurter.dev",
       "price": "5440696409",
-      "postedTx": "05654de9a55f72bda8e56d50e762b0469e0a345631786a81b0ab53f10b0f57fe"
+      "postedTx": "01ca9e8dc7353fbec9a6481ca31a23af8b34d2e71ed81e034de989da3f72e997"
     }
   },
   "transactions": {
-    "trustline_kader": "1036dd2e530b97c01013067348541e3c8ecc1cf67527ff7f740ba92920abbfcd",
-    "trustline_kader2": "ab4e8ffca2fcbd226d7a8fd6736095676a92a1e22ce4259953d1a402a4fba3ad",
-    "deploy_token": "fa6682eeb70eca33c868c638794ceed63ef0b4ccb83ca485d5fcf3adb36ef8e5",
-    "upload_wasm": "a24a6db0497bc2a210b9d7814ec271dd60cac89d1964ce66b9bb590ac3220d61",
-    "upload_oracle_wasm": "d3b6c1fb3abae24a7d96354afe144bee5481b37eba476a49c8335e841abfc4df",
-    "deploy_fx_oracle": "76ea44694748db16b5dd84dd148f9f559515017a575dfbbbc2dace456bccd887",
-    "post_rate": "05654de9a55f72bda8e56d50e762b0469e0a345631786a81b0ab53f10b0f57fe",
-    "deploy_care_program": "d9ed3a5a1985d6ad56484d867c2ab3c07e6917a0fbd1af70798dc2da56f1bc16",
-    "fund_program": "554c231451356d93b3ca650d90b86c4652252c7d99b2e609e24296c66d9dc3ff",
-    "register_kader": "d19e81fbf2b96bd792afd519e8a64322b8b62273f233dd0146d5a6272a45c101",
-    "register_kader2": "588585fbbc6467be8db9b696d17a378ce37870008940657ba1f6bc3999549369",
-    "register_auditor": "71f26291b4b7b2fdcfdc15bfad4d4e1281891048b94fa2e37f54f390d78eada0",
-    "register_clinician": "6625ce13d25c887ec6ca11db2f5d69f780c1cb28915d9a574ed48d3fad620620",
-    "post_beacon": "4c123a595767138aa6123f99e884cdfbfade4bca9c71dd276d38a5cf451ee33b"
+    "trustline_kader": "1a96451ccc2ff272357709e32e6f91e64b73dcf77f37e7fe9a7fd1df0451caff",
+    "trustline_kader2": "4cbd56acfe87faf9873ade47b55e6e7e01f6604a4285dba3c67b6f241aa99207",
+    "deploy_token": "016a8cad9234be52af3299585f45668d5b061a0b87c16dfebe498302955ba826",
+    "upload_wasm": "9a69058d529c5d3c84b1367cf0923f830ff61dd7e449708d065e16f1289eba23",
+    "upload_oracle_wasm": "d032b33fc6e3de3ab6b58b8190b3a5b8eb3968e86c3771229ec3e49dd42aebf4",
+    "upload_card_account_wasm": "6376ed993a2431156e282ac7bbcda71e2d8584eaef2357753b826c2609bbe149",
+    "upload_patient_account_wasm": "33f672620f206f9f48ad6cc35b94d48a1123dee0443ade98bafd72d07ab45085",
+    "deploy_fx_oracle": "775c095376525fd19b983ccc09d3530fb7323272bec386baad8328d08d8e19db",
+    "post_rate": "01ca9e8dc7353fbec9a6481ca31a23af8b34d2e71ed81e034de989da3f72e997",
+    "deploy_care_program": "cb85515c68f0bc4967e87ac8a6a5927837c386e348fd8bfe9e4cd86785c61f8d",
+    "fund_program": "745bbf58ff9aa99f5a6edf308c4eab1802cd4570791f59f7181b912609b81b9a",
+    "register_kader": "13b007bb0c95244d531b78283c0c3bd68b6afeb64078fb6e1b36f2de34ba0f90",
+    "register_kader2": "a82f53e60296bdec1edf2fb82e10a503caa2b8d09d93ac26cacc0b6bbb5e72d6",
+    "register_auditor": "8082cf12e26e3b6e421aa8962a5c0d5e642f05466ad1406f0e98ee15aabb57c2",
+    "register_clinician": "e5fdfecbfd211728b346facfb296f33deeee2e1da1fb05f9eeca55a4439ff64d",
+    "post_beacon": "605e77aa104b14971def1a400aeb306f96a56efd142b3d77116d3ed4ccacca35"
   },
   "demo": {
-    "ranAt": "2026-12-21T16:12:55.804Z",
-    "patientHandle": "4e4b35b49bd50284263ede714e09907b1a9fc7b12a8249ce7965887e0205531c",
-    "enrollTx": "e168bb8e3570e1d02b3979e14543bdd90160a7ae4b4b390ed544b4ea72a40d25",
-    "visitTx": "e4761a2db930ae2d9cf6b52f219b2ee7d883592c6249dd5b2005bc02dd391033",
+    "ranAt": "2026-12-21T18:23:39.064Z",
+    "patientHandle": "a727acd4eeb88f017755e0b73cbf7a6a359cfeef58f9fc63b568174e48aad5ab",
+    "enrollTx": "8fbff1a2a7faff947e74031453c34affef42342f86ca9711bc124075c08a0331",
+    "visitTx": "e75dd9799ee1980ab4dfa20172f21cd038ef982b9910f53e47cbdd74350c47a4",
     "amount": "27203482",
     "upfront": "19042437",
     "kaderBalanceBefore": "0",
     "kaderBalanceAfter": "19042437",
-    "replayRejectedTx": "151597dd0dd04df25aa3331fd82adbe54cf15bbed0502eeeb74d5e5a61a23585",
+    "replayRejectedTx": "b138cdf6b2922e86ce74f467c5bbf39bab4482cdf7c60bf9fba4d3951369727d",
     "replayError": "NonceUsed",
     "swappedKaderError": "BadClientData",
     "priceCap": {
-      "wrongRateTx": "c77c17779e7a23036f7c299745442e749af5d578176a11b67a7723757a59c2f1",
+      "wrongRateTx": "54097b5bc7e8d6fddac87abe572732a8a3e763c573edfb2271873c7a80a82628",
       "error": "PriceOutOfBounds",
-      "restoredRateTx": "0527c2743b6e3c2f69323979614783d8d7ed8b4fe5f3792ac75f5a56b5f38c1e"
+      "restoredRateTx": "200fd5f25d6a931e0dfb2b0aa161c128f8f25ce989550f464c9ba08625dbec4d"
     },
     "beaconError": "BadBeacon",
     "dailyLimitError": "DailyLimit",
     "lottery": [
       {
-        "visitTx": "e4761a2db930ae2d9cf6b52f219b2ee7d883592c6249dd5b2005bc02dd391033",
-        "audit": false
-      },
-      {
-        "visitTx": "3188eb8b786dfff9254823b4d67755686829a54aea8f50c3c53a8f7067dd5610",
+        "visitTx": "e75dd9799ee1980ab4dfa20172f21cd038ef982b9910f53e47cbdd74350c47a4",
         "audit": true
       },
       {
-        "visitTx": "9a77c86750ced11a9c8d55d545c9b22a204c16815ef739db3ede875e904c4e25",
-        "audit": false
+        "visitTx": "60d7ab688ac84fc7b1287cc7101b9bf96517daa1256374297177ad07d65e8792",
+        "audit": true
       },
       {
-        "visitTx": "1846682eb8c698249e9fbba7dd6341c93397434ecc0a38f7e3ea076c04b4108e",
+        "visitTx": "7636e276fb3a709bb28d5e4a3d94eedaaafb8f5a2c91a71733376db30d9b0288",
         "audit": true
+      },
+      {
+        "visitTx": "1b342c7d5704ee8b5ea7826d553f0adeaca4d21cfca5ed7750ba323f4be59dfa",
+        "audit": true
+      },
+      {
+        "visitTx": "169ed41bbcb815fb2661d6c30621098812adfc1781352a20e8f0d83a9ba2159c",
+        "audit": true
+      },
+      {
+        "visitTx": "51e0b3c4703039a66e3a1534beb9855befdfaffb23e866a2ad7fe28571e9f899",
+        "audit": false
       }
     ],
-    "auditPassedTx": "298e6bb99bc0accbae060854a63f8fd3a09c2a41f15d164395c12dc0f006dc09",
-    "auditExpiredTx": "ae680038bede3928e13f37d68d6d2a890729bd32115400a01dcd580a6686c8ba",
-    "heldReleasedTx": "fdb322f1c46db421e07793ddd9a2eebf1695b339e2481596a8424b3ba0d0ddca",
-    "bonusTx": "728ca89f0bbf599636415183e0cc2b9a2ed99cbf150ecb79b8a5221410906b30",
+    "auditPassedTx": "3b8d8e0eb806ceedebdc22f6722606292eeb61b11ecd6f323f83422a6e37f872",
+    "auditExpiredTx": "357fa0d998f7dd65739a049dba654bee684918b165aa3953f7139ffd9909886a",
+    "heldReleasedTx": "89f3b2eff450f1a5fca4ac4d41a0d17e113f5e70aef9fe6c7d3d821b08057b0e",
+    "bonusTx": "46758f9bd9d4cded741a4e2b0672e8b8e5f441f1b7dc9ccc14bc16322fd253ee",
     "bonusAmount": "54406964",
+    "delegation": {
+      "caregiverAccount": "CCBBHHLVQP3PTOBLY6NMZYA7W4YS5UNTEBCOLVMLTOUQLY3VCOBKKIY6",
+      "caregiverDeployTx": "b03966e730ebb8aa557dbd9055d1ac4dff8537b93598d34833c6c51c6834c4b5",
+      "strangerAccount": "CBYRGGWPSRHEBMOD7Z6DANMD7GFXESXKLDOKXBGRYKK5QIUKFT3VX4EZ",
+      "strangerError": "UnknownDelegate",
+      "patientAccount": "CBFHDNOCOMAPHUZDZV6LEWFTWCU4PXIXONS2QEGZKKZVLQX3BZC4LN4P",
+      "patientAccountDeployTx": "13629c37bf9b4c1dbf79e4ed9b9b90bdb9ac9dcb494a8da9544da7331818c8b6",
+      "enrollAccountTx": "ab9193db88852e5f416bc9c19ec7cc6cec247b5106b6661659c9cdc600c4051f",
+      "visitTx": "d69744bb59b3346b340a902164f7d0708aa6ffd7401ec66fae0f427f8ca84ff2",
+      "replayRejectedTx": "bd0109a2c8c0ea8db6b825bc4bdb76182b3a9955db6ae49f365675d02b9635a5",
+      "replayError": "NonceUsed",
+      "draws": [
+        {
+          "visitTx": "d69744bb59b3346b340a902164f7d0708aa6ffd7401ec66fae0f427f8ca84ff2",
+          "audit": false
+        },
+        {
+          "visitTx": "1487fc3c5a5476e2f3feb8869581478e61550ba6d2e9cb10965ca57d94228c2d",
+          "audit": true
+        }
+      ],
+      "auditPassedTx": "9e7df52d48c2b70ebc316da3552c3d29bf4c06ae68fbf0ec057f9c3ed8b580d1"
+    },
+    "sponsored": {
+      "visitTx": "1c8c9d5636768d8063aadf2dc828ae3d920a8807a9a8589cb0fbc4d1023c6d5a",
+      "relayerAccount": "GB4OJZHT3AOFDTIQ5Y73TDCGICCVVTEINKGVSO4HSNYZDYGJCVC2UO37",
+      "source": "GDOGAMS4TEPXFI37WVACSIMYUTG2MYUDQ24HVUQ2FLWFPJ5ZQKPLMIXC",
+      "feeStroops": "3051056"
+    },
+    "grants": [
+      {
+        "id": "1",
+        "address": "WB2FMEMLZ4OJOOSZHPOH3ZFM5DWK2NKI7TD6S5P7BYY3BCDT7YDUEAAAAAAAAAAAAH4BC",
+        "amount": "60000000",
+        "depositTx": "d33c2df64d2cfcb7dfb9c85a5832eaf13d821681912f5609187ad81556c2495d"
+      },
+      {
+        "id": "2",
+        "address": "WB2FMEMLZ4OJOOSZHPOH3ZFM5DWK2NKI7TD6S5P7BYY3BCDT7YDUEAAAAAAAAAAAAKNSC",
+        "amount": "40000000",
+        "depositTx": "46a83033671d25535dd85a6feca86fc5b21977e184e281c6b3db34d0e62b8301"
+      }
+    ],
     "reflector": {
-      "programId": "CBXADZJFZXEIVCP73ZHLUAPHHROFKOWBCMXS3LTJSSEJVRCPESGXSXPH",
-      "deployTx": "50f00c42998578038547037da173c8623cdc1bbb7dca2892e5d7a0d5ea518057",
-      "quote": "32112364",
-      "eurPrice": "107041214268178",
-      "priceTimestamp": 1797869400
+      "programId": "CDUQKQ2YNWOFCY3GX5GIEQCC7CUSGJXPJ3DYU5RTFVXGUKEIGBQJ7T7J",
+      "deployTx": "d1eaa22c55cf8e535d2a25cdb2391dbe42cc915091d9a8302bb5bb1b0c977666",
+      "quote": "32117629",
+      "eurPrice": "107058764878855",
+      "priceTimestamp": 1797877200
     }
   }
 }

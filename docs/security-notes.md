@@ -1,8 +1,8 @@
 # Security notes: care_program self-review
 
-Scope: `contracts/care_program/src/` (`lib.rs`, `webauthn.rs`, `oracle.rs`, `b64.rs`) and `contracts/fx_oracle/`, plus the off-chain pieces that hold keys (`app/src/server.ts`, `app/src/operator.ts`, `app/scripts/setup.ts`). This is a self-review by the author, written the way an external audit report would be. It is not an independent audit.
+Scope: `contracts/care_program/src/` (`lib.rs`, `webauthn.rs`, `oracle.rs`), `contracts/webauthn/` (the assertion checks and base64url, shared), `contracts/card_account/`, `contracts/patient_account/` and `contracts/fx_oracle/`, plus the off-chain pieces that hold keys (`app/src/server.ts`, `app/src/delegation.ts`, `app/src/ozrelayer.ts`, `app/src/operator.ts`, `app/scripts/setup.ts`, `app/scripts/relayer.ts`). This is a self-review by the author, written the way an external audit report would be. It is not an independent audit.
 
-Method: line-by-line reading against the specification, a threat model per caller and per role, and the 48 unit tests in `contracts/care_program/src/test.rs` plus one test against the built Wasm. Each claim marked "tested" has a named test.
+Method: line-by-line reading against the specification, a threat model per caller and per role, and the unit tests: 50 in `contracts/care_program/src/test.rs` plus one against the built Wasm, 5 in `card_account`, 5 in `patient_account`. Each claim marked "tested" has a named test.
 
 ## Summary
 
@@ -24,6 +24,11 @@ Method: line-by-line reading against the specification, a threat model per calle
 | F-14 | An auditor alone can fail any drawn audit; an auditor and kader together can pass one | Medium (trust) | Acknowledged |
 | F-15 | A clinician and a kader together can claim an outcome bonus | Medium (trust) | Acknowledged |
 | F-16 | The audit draw uses the ledger PRNG | Low | Accepted |
+| F-17 | For a patient enrolled through a caregiver, the caregiver's tap stands in for the patient's | Medium (design) | Acknowledged |
+| F-18 | The admin can change an enrolled patient's caregivers | Medium (trust) | Open |
+| F-19 | A `card_account` authorizes whatever payload its card signs | Low | Accepted |
+| F-20 | Grant deposits are pooled; per-grant totals are off-chain accounting | Informational | Accepted |
+| F-21 | The OpenZeppelin Relayer holds a hot key and pays any transaction the console sends it | Informational (dev tool) | Bound to 127.0.0.1 |
 | R-01 | Token error codes aliased contract error codes | Fixed during development | `TransferFailed` (code 11) |
 | R-02 | The audit draw could be retried until it came out "not drawn" | Fixed during development | Draw hidden and cost-neutral |
 | R-03 | A wrong oracle price could pay the whole program out in one visit | Fixed during development | `PriceOutOfBounds` (code 27) |
@@ -37,7 +42,7 @@ Method: line-by-line reading against the specification, a threat model per calle
 
 **Authorization.** Each role function loads its role from storage and calls `require_auth` on the address. None trusts a caller-supplied role.
 
-- **Admin:** `register_kader`, `register_auditor`, `register_clinician`, `enroll` (tested: `non_admin_cannot_register_a_kader`, `non_admin_cannot_enroll_a_card`, `admin_calls_require_the_admin_signature`).
+- **Admin:** `register_kader`, `register_auditor`, `register_clinician`, `enroll`, `enroll_account` (tested: `non_admin_cannot_register_a_kader`, `non_admin_cannot_enroll_a_card`, `admin_calls_require_the_admin_signature`).
 - **Operator:** `post_beacon`, once per day (`only_the_operator_posts_the_beacon_once_a_day`).
 - **Registered auditor:** `pass_audit`, `fail_audit` (`an_audit_tap_must_sign_this_audit_and_come_from_a_registered_auditor`).
 - **Registered clinician:** `attest_outcome` (`a_clinician_attested_outcome_pays_the_bonus_once`).
@@ -61,6 +66,8 @@ Clients obtain challenges by simulating `challenge(visit)` and `audit_challenge(
 **clientDataJSON parsing.** The contract does not parse JSON. It compares the first 80 bytes against `{"type":"webauthn.get","challenge":"` + 43-char base64url challenge + `"`, then ignores the rest. This accepts what browsers emit and fails closed on anything else (tested: `client_data_must_carry_exactly_this_challenge`, `webauthn_create_type_fails_with_bad_client_data`, `chrome_style_trailing_key_in_client_data_is_accepted`).
 
 **Signature.** The host's `secp256r1_verify` checks the signature over `sha256(authData || sha256(clientDataJSON))` and rejects high-S values (`a_high_s_signature_is_rejected_so_clients_must_normalize`). Replay protection is keyed on the nonce, not the signature bytes.
+
+**Delegation.** A patient who cannot tap is enrolled with `enroll_account`: the handle maps to a `patient_account` contract instead of a card key. A handle holds one or the other, never both, and each path refuses the other kind of patient (`a_handle_is_enrolled_with_a_card_or_with_an_account_not_both`). `record_visit_for` runs the same checks as `record_visit` up to the daily limit, then calls `require_auth` on the patient's account with the visit as the argument, so an authorization for one visit does not pay a different kader (`a_patient_account_authorizes_visits_for_a_patient_without_a_card`). `pass_audit_for` needs both the auditor's and the account's authorization (`an_audit_for_an_account_patient_needs_the_accounts_authorization`). The account itself checks no signature. Its `__check_auth` refuses any context other than `record_visit_for` or `pass_audit_for` on its own program, refuses an entry without delegates, refuses any delegate that is not a registered caregiver, and then has the host run each delegate's own `__check_auth` over the same payload (CAP-71, `delegate_auth`) (`patient_account` tests: `a_registered_caregiver_authorizes_a_visit_by_delegation`, `an_unregistered_delegate_is_refused`, `an_entry_without_delegates_is_refused`, `the_account_authorizes_nothing_but_visits_and_audits_on_its_program`, `only_the_admin_changes_caregivers`). A caregiver's `card_account` checks one WebAuthn assertion whose challenge is that payload, with the same checks as a card visit: RP ID, user presence, client data type and challenge, counter, P-256 signature (`card_account` tests). The delegate list is not part of the signed payload, so a submitter can drop delegates. With one required caregiver, dropping it leaves none, and the account refuses. A submitter cannot add a delegate without that delegate's signature. The payload carries the host's authorization nonce, and the visit carries its own nonce, so a delegated visit cannot be replayed (on-chain in `make demo`).
 
 **Replay protection.** A paid visit writes `Payout(nonce)`, a persistent entry. Its existence is what marks the nonce used. A persistent entry whose TTL ends is archived, not deleted, and a transaction that touches it must restore it first, after which it still exists. So a nonce stays used after its payout record's TTL ends (`a_nonce_stays_used_after_its_payout_record_expires`).
 
@@ -168,6 +175,26 @@ A registered clinician can attest an outcome for any enrolled patient, naming an
 ### F-16 Audit draw from the ledger PRNG (Low, accepted)
 
 `record_visit` draws with `env.prng()`. The seed is not known before the transaction runs, and the draw is hidden from callers (R-02), so a submitter can neither predict it nor abort on it. The ledger's validators influence the seed. Stellar's documentation describes the PRNG as unsuitable where that influence matters. A validator colluding with a kader to skip audits is outside this program's threat model.
+
+### F-17 A caregiver's tap stands in for the patient's (Medium, design)
+
+For a patient enrolled through a caregiver, every visit and every audit is authorized by the caregiver's card. An audit then shows that the caregiver's card was present, not the patient. A caregiver and a kader together can claim visits that did not happen, the same way a patient and a kader can with the patient's own card (F-01), and the audit does not separate them. Recommendations: enroll through a caregiver only when the patient cannot tap, require more than one caregiver for some patients, and rely more on outcome attestations (F-15) for these patients.
+
+### F-18 The admin can change an enrolled patient's caregivers (Medium, trust)
+
+`patient_account` has an admin who can add and remove caregivers at any time. The console deploys every patient account with the program admin as its admin. A card enrolled with `enroll` can never be changed, so this is a power the admin does not have over card patients: an admin can add their own card as a caregiver of an existing patient and authorize that patient's visits. Changes publish `caregiver_added` and `caregiver_removed` events. Recommendations: make the account's admin a different party from the program admin, require a registered caregiver's tap to add another, or a delay before a new caregiver can authorize.
+
+### F-19 A card_account authorizes whatever payload its card signs (Low, accepted)
+
+`card_account.__check_auth` does not look at the authorization contexts. It accepts any payload the card signs, so it would authorize anything it is asked to if it held funds or roles. In this design it holds nothing and is used only as a caregiver's delegate, and the patient account restricts the context. Because the RP ID is checked, only pages on the program's RP ID can ask the card for such a signature.
+
+### F-20 Grant deposits are pooled (Informational)
+
+A transfer to a grant's deposit address (the program's address muxed with the grant ID) credits the program's single balance. The grant ID appears only in the token's `transfer` event. The contract does not track a balance per grant, and a visit is not charged to any grant. Per-grant totals are computed off-chain from events (`app/src/grants.ts`), and the RPC keeps events for about seven days, so a long-lived program needs an indexer or archive. Recommendation for a program with restricted grants: record deposits per grant on-chain (a `deposit` function that takes the grant ID) and charge each payout to a grant.
+
+### F-21 The OpenZeppelin Relayer setup (Informational, development tool)
+
+`make relayer` registers the relayer's Stellar secret through the relayer's API as a `plain` signer. The relayer keeps it in Redis, encrypted with `OZ_RELAYER_STORAGE_KEY`, and `relayer/.env` holds both the secret and the API key (mode 0600, gitignored). The relayer's port is published on 127.0.0.1 only. Anyone with the API key can have the relayer fee-bump any signed transaction, up to `max_fee` (1 XLM) each, until its testnet balance is gone. The relayer pays fees only: it holds no role in the program and no TUSD. Recommendations for a hosted setup: a KMS signer instead of a plain key, a policy that limits fee bumps to transactions calling this program, and monitoring of the fee account.
 
 ### R-01 Resolved during development: token error codes aliased contract errors
 
