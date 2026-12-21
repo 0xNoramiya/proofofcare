@@ -42,8 +42,15 @@ const INSTANCE_BUMP_THRESHOLD: u32 = 7 * DAY_IN_LEDGERS;
 const INSTANCE_BUMP_TO: u32 = 30 * DAY_IN_LEDGERS;
 const PERSISTENT_BUMP_THRESHOLD: u32 = 30 * DAY_IN_LEDGERS;
 const PERSISTENT_BUMP_TO: u32 = 120 * DAY_IN_LEDGERS;
-/// Daily entries (beacon, per-patient limit) only matter for their own day.
+/// Daily entries (beacon, per-patient limit, used nonces) only matter for their
+/// own day: a visit signature is bound to the day it was made.
 const TEMPORARY_TTL: u32 = 2 * DAY_IN_LEDGERS;
+/// A payout record only needs to outlive its audit window and settlement.
+const PAYOUT_TTL: u32 = 30 * DAY_IN_LEDGERS;
+/// Visit counts feed the outcome bonus at the end of treatment; every visit
+/// extends them again.
+const VISITS_TTL: u32 = 60 * DAY_IN_LEDGERS;
+const LEDGER_SECONDS: u64 = 5;
 const BPS: u32 = 10_000;
 
 /// Treatment outcome codes a clinician can attest (WHO TB outcome definitions).
@@ -76,10 +83,12 @@ pub struct AuditCheck {
 }
 
 /// Everything a card can sign, tagged so one kind can never pass for another.
+/// A visit is signed together with the UTC day it is made on, so its signature
+/// is worthless on any other day.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Statement {
-    Visit(Visit),
+    Visit(u64, Visit),
     Audit(AuditCheck),
 }
 
@@ -203,6 +212,7 @@ enum DataKey {
     Auditor(Address),
     Clinician(Address),
     Patient(BytesN<32>),
+    /// A visit nonce was used (temporary: the signature only works on its day).
     Used(BytesN<16>),
     Payout(BytesN<16>),
     /// Paid visits per patient and kader.
@@ -451,11 +461,11 @@ impl CareProgram {
 
     // ------------------------------------------------------------- visits
 
-    /// The 32 bytes the card signs for a visit:
-    /// sha256(contract address XDR || Statement::Visit(visit) XDR).
+    /// The 32 bytes the card signs for a visit made today:
+    /// sha256(contract address XDR || Statement::Visit(today, visit) XDR).
     /// Clients obtain it by simulating this function, so they never re-encode.
     pub fn challenge(env: Env, visit: Visit) -> BytesN<32> {
-        compute_challenge(&env, &Statement::Visit(visit))
+        compute_challenge(&env, &Statement::Visit(today(&env), visit))
     }
 
     /// Pays `visit.kader` if the enrolled card signed this exact visit.
@@ -489,7 +499,7 @@ impl CareProgram {
 
         // 3. Nonce unused.
         let used_key = DataKey::Used(visit.nonce.clone());
-        if persistent.has(&used_key) {
+        if env.storage().temporary().has(&used_key) {
             return Err(Error::NonceUsed);
         }
 
@@ -510,7 +520,7 @@ impl CareProgram {
         }
 
         // 6-10. The card's assertion over this visit.
-        let challenge = compute_challenge(&env, &Statement::Visit(visit.clone()));
+        let challenge = compute_challenge(&env, &Statement::Visit(day, visit.clone()));
         let counter_advanced = webauthn::verify(
             &env,
             &config.rp_id_hash,
@@ -526,22 +536,18 @@ impl CareProgram {
         ensure_available(&env, &config, total)?;
 
         // Effects. Any error below rolls all of them back.
-        persistent.set(&used_key, &true);
-        bump_persistent(&env, &used_key);
+        set_temporary(&env, &used_key);
         if counter_advanced {
             persistent.set(&patient_key, &record);
         }
-        env.storage().temporary().set(&day_key, &true);
-        env.storage()
-            .temporary()
-            .extend_ttl(&day_key, TEMPORARY_TTL, TEMPORARY_TTL);
+        set_temporary(&env, &day_key);
         let visits_key = DataKey::Visits(PatientKader {
             patient: visit.patient.clone(),
             kader: visit.kader.clone(),
         });
         let visits: u32 = persistent.get(&visits_key).unwrap_or(0);
         persistent.set(&visits_key, &(visits + 1));
-        bump_persistent(&env, &visits_key);
+        persistent.extend_ttl(&visits_key, PERSISTENT_BUMP_THRESHOLD, VISITS_TTL);
 
         let policy = &config.policy;
         let upfront = total * policy.upfront_bps as i128 / BPS as i128;
@@ -565,7 +571,10 @@ impl CareProgram {
                 status: PayoutStatus::Open,
             },
         );
-        bump_persistent(&env, &payout_key);
+        let window_ledgers =
+            (policy.audit_window / LEDGER_SECONDS).min(PERSISTENT_BUMP_TO as u64) as u32;
+        let payout_ttl = PAYOUT_TTL.saturating_add(window_ledgers);
+        persistent.extend_ttl(&payout_key, payout_ttl, payout_ttl);
         set_reserved(&env, reserved(&env) + held);
         pay(&env, &config, &visit.kader, upfront)?;
 
@@ -859,8 +868,10 @@ impl CareProgram {
         has_flag(&env, &DataKey::Clinician(clinician))
     }
 
+    /// Whether a visit nonce was used. Kept for two days, longer than the one
+    /// day on which the visit's signature is valid.
     pub fn is_used(env: Env, nonce: BytesN<16>) -> bool {
-        env.storage().persistent().has(&DataKey::Used(nonce))
+        env.storage().temporary().has(&DataKey::Used(nonce))
     }
 
     pub fn config(env: Env) -> Config {
@@ -933,6 +944,12 @@ fn pay(env: &Env, config: &Config, to: &Address, amount: i128) -> Result<(), Err
         return Err(Error::TransferFailed);
     }
     Ok(())
+}
+
+fn set_temporary(env: &Env, key: &DataKey) {
+    let temporary = env.storage().temporary();
+    temporary.set(key, &true);
+    temporary.extend_ttl(key, TEMPORARY_TTL, TEMPORARY_TTL);
 }
 
 fn has_flag(env: &Env, key: &DataKey) -> bool {

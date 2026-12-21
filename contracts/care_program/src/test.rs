@@ -953,6 +953,28 @@ fn a_visit_must_carry_todays_beacon() {
 }
 
 #[test]
+fn a_visit_signature_is_bound_to_its_day_even_if_a_beacon_repeats() {
+    let env = Env::default();
+    let s = setup(&env, FUNDING);
+    let visit = visit_for(&s, &s.kader, 1);
+    let a = sign(&s, &visit, &Params::default());
+    assert_eq!(submit(&s, &visit, &a), paid_in_full(&s));
+
+    // Days later the used-nonce record has expired, and a careless operator
+    // posts the same beacon value again. The old signature still fails: the
+    // day it was made on is part of what the card signed.
+    env.ledger().set_timestamp(NOW + 3 * DAY_IN_SECONDS);
+    env.ledger()
+        .set_sequence_number(env.ledger().sequence() + 3 * DAY_IN_LEDGERS);
+    assert!(!s.client.is_used(&visit.nonce));
+    env.mock_all_auths();
+    s.client.post_beacon(&visit.beacon);
+    env.set_auths(&[]);
+    assert_eq!(submit(&s, &visit, &a), contract_err(Error::BadClientData));
+    assert_eq!(s.token.balance(&s.kader), TARIFF);
+}
+
+#[test]
 fn only_the_operator_posts_the_beacon_once_a_day() {
     let env = Env::default();
     let s = setup(&env, FUNDING);
@@ -1640,21 +1662,32 @@ fn record_visit_extends_ttls() {
     env.as_contract(&s.contract, || {
         let p = env.storage().persistent();
         for key in [
-            DataKey::Used(visit.nonce.clone()),
             DataKey::Kader(s.kader.clone()),
             DataKey::Patient(s.patient.clone()),
-            DataKey::Payout(visit.nonce.clone()),
         ] {
             assert_eq!(p.get_ttl(&key), PERSISTENT_BUMP_TO);
         }
-        let t = env.storage().temporary();
+        let visits = DataKey::Visits(PatientKader {
+            patient: s.patient.clone(),
+            kader: s.kader.clone(),
+        });
+        assert_eq!(p.get_ttl(&visits), VISITS_TTL);
+        // The payout only needs to outlive its window and settlement.
         assert_eq!(
-            t.get_ttl(&DataKey::PaidToday(PatientDay {
+            p.get_ttl(&DataKey::Payout(visit.nonce.clone())),
+            PAYOUT_TTL + (WINDOW / LEDGER_SECONDS) as u32
+        );
+        // Daily entries are temporary: the signature only works on its day.
+        let t = env.storage().temporary();
+        for key in [
+            DataKey::Used(visit.nonce.clone()),
+            DataKey::PaidToday(PatientDay {
                 patient: s.patient.clone(),
                 day: NOW / DAY_IN_SECONDS,
-            })),
-            TEMPORARY_TTL
-        );
+            }),
+        ] {
+            assert_eq!(t.get_ttl(&key), TEMPORARY_TTL);
+        }
         assert_eq!(env.storage().instance().get_ttl(), INSTANCE_BUMP_TO);
     });
 }
