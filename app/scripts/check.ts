@@ -41,13 +41,17 @@ function versionCheck(name: string, have: string | undefined, want: string, hint
 async function main(): Promise<void> {
   versionCheck("Node.js", process.versions.node, "22.12.0", "Install Node 22.12 or newer.");
 
+  // rust-toolchain.toml pins the exact compiler so the Wasm matches the deployed hash.
+  const pinned = readFileSync(join(ROOT, "rust-toolchain.toml"), "utf8").match(/channel = "([^"]+)"/)?.[1] ?? "?";
   const rustc = run("rustc", ["--version"])?.match(/rustc (\d+\.\d+\.\d+)/)?.[1];
-  versionCheck("Rust (rustc)", rustc, "1.84.0", "Install via https://rustup.rs");
+  if (!rustc) add("fail", "Rust (rustc)", "not found. Install rustup (https://rustup.rs), then run: rustup toolchain install");
+  else if (rustc !== pinned) add("fail", "Rust (rustc)", `${rustc} active, ${pinned} pinned. Run: rustup toolchain install`);
+  else add("ok", "Rust (rustc)", `${rustc} (pinned in rust-toolchain.toml)`);
 
   const targets = run("rustup", ["target", "list", "--installed"]);
   if (targets === undefined) add("info", "wasm32v1-none target", "rustup not found; cannot check");
   else if (targets.split("\n").includes("wasm32v1-none")) add("ok", "wasm32v1-none target", "installed");
-  else add("fail", "wasm32v1-none target", "missing. Run: rustup target add wasm32v1-none");
+  else add("fail", "wasm32v1-none target", "missing. Run: rustup toolchain install");
 
   const stellar = run("stellar", ["--version"])?.match(/stellar (\d+\.\d+\.\d+)/)?.[1];
   versionCheck(

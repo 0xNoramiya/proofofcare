@@ -17,10 +17,10 @@ jobs:
       STELLAR_CLI_SHA256: 48c70074020e09af0a3ebbd2bf62d53c9aec47935e49a112d3cd90fb4e37658f
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32v1-none
-          components: rustfmt, clippy
+      - name: Install the Rust toolchain pinned in rust-toolchain.toml
+        run: |
+          rustup toolchain install --no-self-update
+          rustc --version
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
       - run: cargo clippy --all-targets -- -D warnings
@@ -33,6 +33,17 @@ jobs:
           sudo mv stellar /usr/local/bin/stellar
           stellar --version
       - run: stellar contract build
+      - name: Compare the Wasm hash with the deployed contract
+        run: |
+          built=$(sha256sum target/wasm32v1-none/release/care_program.wasm | cut -d' ' -f1)
+          deployed=$(jq -r .careProgram.wasmHash deployments/testnet.json)
+          echo "built    $built"
+          echo "deployed $deployed (deployments/testnet.json)"
+          if [ "$built" = "$deployed" ]; then
+            echo "Wasm matches the deployed contract byte for byte."
+          else
+            echo "::warning::Built Wasm differs from deployments/testnet.json. Expected after a contract change that is not redeployed yet."
+          fi
       - uses: actions/upload-artifact@v7
         with:
           name: care_program.wasm

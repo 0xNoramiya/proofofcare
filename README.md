@@ -62,8 +62,9 @@ Screenshots from `make e2e`: the real web app on a Pixel 7 viewport, with Chrome
 | TUSD | **Simulated dollar.** A classic asset issued by a throwaway testnet account, used through its Stellar Asset Contract. Not USDC. |
 | Patient card in `make demo` | **Simulated.** A software P-256 authenticator in Node that emits the same bytes as a U2F key over NFC. |
 | Patient card in `make e2e` | **Simulated.** Chrome's virtual authenticator driving the real web UI twice: U2F over NFC on a phone viewport, then CTAP2 over USB on a desktop viewport. |
-| Patient card on a real Android phone | **Real hardware run pending.** Checklist in [docs/hardware-run.md](docs/hardware-run.md). Results go in "Real hardware runs" below. |
+| NFC card on a real phone | **Not tested on hardware.** No NFC card was available. NFC is covered only by Chrome's virtual NFC authenticator in `make e2e`. |
 | USB security key (YubiKey) in a desktop browser | **Real.** A YubiKey over USB, in a Windows desktop browser, enrolled and signed a visit that paid the kader on testnet. The replay failed on-chain. Hashes in "Real hardware runs" below. |
+| YubiKey over USB-C on an Android phone | **Planned.** Checklist in [docs/hardware-run.md](docs/hardware-run.md). |
 | Console and relayer server | **Real code**, local development server without login (binds to 127.0.0.1). |
 | Patients | **Fictional** labels ("Patient A") and random handles. |
 | Everything in "Designed, not built" | **Designed only.** No code in this repo. |
@@ -73,7 +74,7 @@ Screenshots from `make e2e`: the real web app on a Pixel 7 viewport, with Chrome
 ### Prerequisites
 
 - Node.js 22.12 or newer
-- Rust 1.84 or newer with the `wasm32v1-none` target: `rustup target add wasm32v1-none`
+- Rust via [rustup](https://rustup.rs). `rust-toolchain.toml` pins Rust 1.98.1 with the `wasm32v1-none` target, so the contract builds to the same bytes as the deployed one. Install it with `rustup toolchain install` in the repo
 - Stellar CLI 30.0.1 or newer ([install](https://developers.stellar.org/docs/tools/cli/install-cli))
 - `make` (on Windows use the npm scripts: `npm ci`, then `npm run <target>`)
 - Internet access to Stellar testnet and friendbot
@@ -97,15 +98,14 @@ make test       # 30 contract tests, TypeScript typecheck, 15 vitest tests
 make lint       # cargo fmt --check, clippy -D warnings
 ```
 
-### Dev mode with a phone
+### Dev mode with a security key
 
 ```bash
-make setup                       # fresh deployment for the web app
-make dev                         # builds web/, serves console + relayer on http://localhost:8787
-adb reverse tcp:8787 tcp:8787    # phone's localhost reaches the computer over USB
+make setup      # fresh deployment for the web app
+make dev        # builds web/, serves console + relayer on http://localhost:8787
 ```
 
-Open `http://localhost:8787` in Chrome on the Android phone, enroll a card, then record a visit. Full checklist: [docs/hardware-run.md](docs/hardware-run.md). With a USB security key instead: open `http://localhost:8787` in Chrome or Edge on the same computer and touch the key when asked. Check without hardware: keep `make dev` running and run `make e2e`.
+Plug a USB security key into the same computer, open `http://localhost:8787` in Chrome or Edge, enroll the key, then record a visit. On an Android phone with the key in its USB-C port, forward the port over wireless debugging first (`adb reverse tcp:8787 tcp:8787`). Full checklists: [docs/hardware-run.md](docs/hardware-run.md). Check without hardware: keep `make dev` running and run `make e2e`.
 
 ## Deployment on testnet
 
@@ -134,15 +134,15 @@ The paid visit was charged 1,629,919 stroops (0.163 XLM) in network fees, includ
 
 ### Real hardware runs
 
-Checklists in [docs/hardware-run.md](docs/hardware-run.md). The USB run used the canonical deployment above. Its signed authenticatorData shows user present, no user verification, and signature counter 7.
+Checklists in [docs/hardware-run.md](docs/hardware-run.md). The desktop run used the canonical deployment above. Its signed authenticatorData shows user present, no user verification, and signature counter 7.
 
-| Item | Android phone + NFC card | USB security key (YubiKey) |
-|------|--------------------------|----------------------------|
-| Browser | _pending_ | Desktop browser on Windows, `http://localhost:8787` |
-| `care_program` contract | _pending_ | [`CACIBNRP…AOOTOS`](https://stellar.expert/explorer/testnet/contract/CACIBNRP46FCPXGXTAB2M2TUPYHLPCP34KU373VWLNR3RQYS74AOOTOS) |
-| Enroll | _pending_ | [`b694ba16…35761a75`](https://stellar.expert/explorer/testnet/tx/b694ba163cda881272dca1fc89e8f01a8537847a549fadc9f4238c9b35761a75) |
-| Paid visit | _pending_ | [`3b273183…3f16c790`](https://stellar.expert/explorer/testnet/tx/3b27318300d9584e6f99abe48d748f551481d2197a10ced770da8b8b3f16c790) (3 TUSD) |
-| Replay rejected | _pending_ | [`d71dbb6f…0a3c409d`](https://stellar.expert/explorer/testnet/tx/d71dbb6f421b70694db4c6a503f9eee4fbd4847c23402f1c9f6870cf0a3c409d) (`NonceUsed`) |
+| Item | YubiKey over USB, Windows desktop | YubiKey over USB-C, Android phone |
+|------|-----------------------------------|-----------------------------------|
+| Browser | Desktop browser on Windows, `http://localhost:8787` | _pending_ |
+| `care_program` contract | [`CACIBNRP…AOOTOS`](https://stellar.expert/explorer/testnet/contract/CACIBNRP46FCPXGXTAB2M2TUPYHLPCP34KU373VWLNR3RQYS74AOOTOS) | _pending_ |
+| Enroll | [`b694ba16…35761a75`](https://stellar.expert/explorer/testnet/tx/b694ba163cda881272dca1fc89e8f01a8537847a549fadc9f4238c9b35761a75) | _pending_ |
+| Paid visit | [`3b273183…3f16c790`](https://stellar.expert/explorer/testnet/tx/3b27318300d9584e6f99abe48d748f551481d2197a10ced770da8b8b3f16c790) (3 TUSD) | _pending_ |
+| Replay rejected | [`d71dbb6f…0a3c409d`](https://stellar.expert/explorer/testnet/tx/d71dbb6f421b70694db4c6a503f9eee4fbd4847c23402f1c9f6870cf0a3c409d) (`NonceUsed`) | _pending_ |
 | Video | _pending_ | _pending_ |
 
 ## Threat model
@@ -212,7 +212,7 @@ _Placeholder._ Notes from interviews with a TB program holder and a kader will b
 
 ## Roadmap
 
-1. Real Android and card run, recorded above.
+1. Android phone run with the YubiKey over USB-C, then a run with an NFC card once one is available.
 2. Contract: card and kader revocation, a per-patient daily rate limit, a donor-controlled sweep (security notes F-02, F-03, F-05).
 3. Handle rotation per treatment episode.
 4. Pilot design with a TB program holder, then the designed items above in order of risk reduced.

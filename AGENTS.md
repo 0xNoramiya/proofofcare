@@ -7,7 +7,7 @@ Operational guide for working in this repository. Facts about the product are in
 | Tool | Version used | Check |
 |------|--------------|-------|
 | Node.js | 22.12 or newer (built with 22.24.0) | `node --version` |
-| Rust | 1.84 or newer (built with 1.98.1), target `wasm32v1-none` | `rustup target list --installed` |
+| Rust | 1.98.1, pinned in `rust-toolchain.toml` with target `wasm32v1-none`, rustfmt, clippy | `rustup toolchain install` in the repo |
 | Stellar CLI | 30.0.1 | `stellar --version` |
 | soroban-sdk | 30.1.0 (pinned in `Cargo.lock`) | |
 | @stellar/stellar-sdk | 17.5.0 (pinned in `package-lock.json`) | |
@@ -140,7 +140,8 @@ An invalid signature aborts with a host error, decoded by the app as `InvalidSig
 | Symptom | Fix |
 |---------|-----|
 | `make check` fails on Stellar CLI | Install 30.0.1 or newer: https://developers.stellar.org/docs/tools/cli/install-cli |
-| `error: target wasm32v1-none not found` | `rustup target add wasm32v1-none` |
+| `error: target wasm32v1-none not found`, or `make check` reports a different rustc | `rustup toolchain install` in the repo (installs the pinned toolchain) |
+| CI warns that the built Wasm differs from `deployments/testnet.json` | The contract changed since the last deployment. Run `make demo` and commit the new `deployments/testnet.json` |
 | Friendbot errors or HTTP 5xx during setup | Testnet or friendbot is busy. Setup retries 3 times. Wait a minute and rerun |
 | `TRY_AGAIN_LATER` or slow confirmations | Handled with retries and polling for up to 120 s. Rerun if it still times out |
 | `make dev` exits with "run make setup first" | No `.env` or `deployments/testnet.json` yet. Run `make setup` |

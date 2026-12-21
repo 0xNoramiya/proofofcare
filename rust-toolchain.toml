@@ -1,0 +1,7 @@
+# Pinned so CI builds the same Wasm bytes as the deployed contract
+# (deployments/testnet.json, careProgram.wasmHash).
+[toolchain]
+channel = "1.98.1"
+targets = ["wasm32v1-none"]
+components = ["rustfmt", "clippy"]
+profile = "minimal"
