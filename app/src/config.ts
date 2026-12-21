@@ -12,6 +12,8 @@ export const VISITS_PATH = join(ROOT, "app", "data", "visits.json");
 const WASM_DIR = join(ROOT, "target", "wasm32v1-none", "release");
 export const WASM_PATH = join(WASM_DIR, "care_program.wasm");
 export const ORACLE_WASM_PATH = join(WASM_DIR, "fx_oracle.wasm");
+export const CARD_ACCOUNT_WASM_PATH = join(WASM_DIR, "card_account.wasm");
+export const PATIENT_ACCOUNT_WASM_PATH = join(WASM_DIR, "patient_account.wasm");
 export const WEB_DIST = join(ROOT, "web", "dist");
 
 /** Names of the secrets setup writes to .env. Never logged, never committed. */
@@ -119,6 +121,11 @@ export interface Deployment {
       maxBonusPayout: string;
     };
   };
+  /** Uploaded Wasm for the caregiver path. One instance of each is deployed per card and per patient. */
+  accountWasm: {
+    cardAccount: string;
+    patientAccount: string;
+  };
   fxOracle: {
     contractId: string;
     wasmHash: string;
@@ -158,6 +165,25 @@ export interface DemoRecord {
   bonusTx?: string;
   bonusAmount?: string;
   reflector?: { programId: string; deployTx: string; quote: string; eurPrice: string; priceTimestamp: number };
+  /** A patient account paid through a caregiver's card (CAP-71 delegation). */
+  delegation?: {
+    caregiverAccount: string;
+    caregiverDeployTx: string;
+    strangerAccount: string;
+    strangerError: string;
+    patientAccount: string;
+    patientAccountDeployTx: string;
+    enrollAccountTx: string;
+    visitTx: string;
+    replayRejectedTx: string;
+    replayError: string;
+    draws: Array<{ visitTx: string; audit: boolean }>;
+    auditPassedTx?: string;
+  };
+  /** A visit whose fee the OpenZeppelin Relayer paid with a fee bump. */
+  sponsored?: { visitTx: string; relayerAccount: string; source: string; feeStroops: string };
+  /** Deposits by a throwaway donor to grant deposit addresses (muxed contract addresses). */
+  grants?: Array<{ id: string; address: string; amount: string; depositTx: string }>;
 }
 
 export function readDeployment(): Deployment {

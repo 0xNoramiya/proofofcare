@@ -91,6 +91,25 @@ export function diagnosticErrorText(response: rpc.Api.GetFailedTransactionRespon
   return [...new Set(parts)].join("; ");
 }
 
+/**
+ * A failed simulation's error followed by every error value in its diagnostic
+ * events, nested ones included. An account contract's own error code is only
+ * there: the error itself reads `Error(Auth, InvalidAction)`.
+ */
+export function simulationErrorText(sim: rpc.Api.SimulateTransactionErrorResponse): string {
+  const parts: string[] = [];
+  const collect = (value: xdr.ScVal): void => {
+    if (value.type === "scvError") parts.push(formatScError(value.error));
+    if (value.type === "scvVec") (value.vec ?? []).forEach(collect);
+  };
+  for (const { event } of sim.events ?? []) {
+    const { topics, data } = event.body.v0;
+    [...topics, data].forEach(collect);
+  }
+  const errors = [...new Set(parts)].join("; ");
+  return errors ? `${sim.error}; ${errors}` : sim.error;
+}
+
 /** Renders an ScError the way the host prints it, e.g. `Error(Contract, #3)`. */
 export function formatScError(error: xdr.ScError): string {
   if (error.type === "sceContract") return `Error(Contract, #${error.contractCode})`;
@@ -120,7 +139,12 @@ export async function submit(server: rpc.Server, tx: Transaction): Promise<TxOut
     const code = sent.errorResult?.result.type ?? sent.status;
     throw new TxError(`transaction rejected: ${code}`, sent.hash);
   }
+  return confirm(server, sent.hash);
+}
 
+/** Waits for a sent transaction (by its hash) to be applied. Throws TxError if it failed. */
+export async function confirm(server: rpc.Server, hash: string): Promise<TxOutcome> {
+  const sent = { hash };
   const deadline = Date.now() + 120_000;
   for (;;) {
     const got = await server.getTransaction(sent.hash);
@@ -294,6 +318,8 @@ export interface CareProgram {
   register_auditor(args: { auditor: string }, opts?: Opts): Call<null>;
   register_clinician(args: { clinician: string }, opts?: Opts): Call<null>;
   enroll(args: { patient: Buffer; pubkey: Buffer; cred_id: Buffer }, opts?: Opts): Call<contract.Result<void>>;
+  enroll_account(args: { patient: Buffer; account: string }, opts?: Opts): Call<contract.Result<void>>;
+  patient_account(args: { patient: Buffer }, opts?: Opts): Call<string | undefined>;
   post_beacon(args: { value: Buffer }, opts?: Opts): Call<contract.Result<bigint>>;
   challenge(args: { visit: Visit }, opts?: Opts): Call<Buffer>;
   record_visit(args: { visit: Visit } & Wasm, opts?: Opts): Call<contract.Result<PaidVisit>>;
@@ -389,9 +415,13 @@ export function assertSimulated(tx: contract.AssembledTransaction<unknown>, spec
  * Signs a simulated contract call and sends it through `submit`, so a failure
  * carries the transaction hash and the contract error decoded with `spec`.
  */
+/** Sends a signed transaction and waits for it, for example through a fee sponsor. */
+export type Sender = (tx: Transaction) => Promise<TxOutcome>;
+
 export async function signAndSubmit<T>(
   tx: contract.AssembledTransaction<T>,
   spec?: contract.Spec,
+  send?: Sender,
 ): Promise<{ hash: string; result: T; events: xdr.ContractEvent[] }> {
   assertSimulated(tx, spec);
   try {
@@ -401,7 +431,7 @@ export async function signAndSubmit<T>(
   }
   if (!tx.signed) throw new TxError("transaction was not signed");
   try {
-    const out = await submit(rpcServer(), tx.signed);
+    const out = await (send ?? ((t: Transaction) => submit(rpcServer(), t)))(tx.signed);
     const result = (out.returnValue ? tx.options.parseResultXdr(out.returnValue) : undefined) as T;
     return { hash: out.hash, result, events: out.events };
   } catch (err) {

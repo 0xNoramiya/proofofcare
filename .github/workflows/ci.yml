@@ -50,12 +50,16 @@ jobs:
           }
           check care_program .careProgram.wasmHash
           check fx_oracle '.fxOracle.wasmHash // empty'
+          check card_account '.accountWasm.cardAccount // empty'
+          check patient_account '.accountWasm.patientAccount // empty'
       - uses: actions/upload-artifact@v7
         with:
           name: contracts-wasm
           path: |
             target/wasm32v1-none/release/care_program.wasm
             target/wasm32v1-none/release/fx_oracle.wasm
+            target/wasm32v1-none/release/card_account.wasm
+            target/wasm32v1-none/release/patient_account.wasm
 
   typescript:
     name: TypeScript (typecheck, vitest, web build)

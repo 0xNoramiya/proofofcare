@@ -16,7 +16,9 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { Address, Asset, Keypair, Operation, contract, rpc } from "@stellar/stellar-sdk";
 import {
+  CARD_ACCOUNT_WASM_PATH,
   ORACLE_WASM_PATH,
+  PATIENT_ACCOUNT_WASM_PATH,
   ROOT,
   WASM_PATH,
   loadEnv,
@@ -166,7 +168,7 @@ export async function runSetup(log: Log = console.log): Promise<Deployment> {
   }
   log(`    token     ${tokenId}`);
 
-  log("[4/9] Building care_program and fx_oracle, uploading their Wasm");
+  log("[4/9] Building the contracts, uploading their Wasm");
   buildContract();
   const programWasm = readFileSync(WASM_PATH);
   const oracleWasm = readFileSync(ORACLE_WASM_PATH);
@@ -174,6 +176,10 @@ export async function runSetup(log: Log = console.log): Promise<Deployment> {
   record("upload_wasm", programUpload.tx);
   const oracleUpload = await uploadWasm(server, keys.admin, oracleWasm);
   record("upload_oracle_wasm", oracleUpload.tx);
+  const cardAccountUpload = await uploadWasm(server, keys.admin, readFileSync(CARD_ACCOUNT_WASM_PATH));
+  record("upload_card_account_wasm", cardAccountUpload.tx);
+  const patientAccountUpload = await uploadWasm(server, keys.admin, readFileSync(PATIENT_ACCOUNT_WASM_PATH));
+  record("upload_patient_account_wasm", patientAccountUpload.tx);
 
   log("[5/9] Deploying fx_oracle and posting the USD/IDR rate");
   const oracleDeploy = await deployContract(server, keys.admin, oracleWasm, oracleUpload.wasmHash, {
@@ -291,6 +297,10 @@ export async function runSetup(log: Log = console.log): Promise<Deployment> {
         maxVisitPayout: POLICY.maxVisitPayout.toString(),
         maxBonusPayout: POLICY.maxBonusPayout.toString(),
       },
+    },
+    accountWasm: {
+      cardAccount: toHex(cardAccountUpload.wasmHash),
+      patientAccount: toHex(patientAccountUpload.wasmHash),
     },
     fxOracle: {
       contractId: oracleId,
