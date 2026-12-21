@@ -1,6 +1,6 @@
 # Proof of Care
 
-**No tap, no pay.** A community health worker (kader) is paid from a donor-funded Stellar contract only when the patient taps their own FIDO2 NFC card, and the card's WebAuthn signature is verified on-chain.
+**No tap, no pay.** A community health worker (kader) is paid from a donor-funded Stellar contract only when the patient taps their own FIDO2 NFC card, or touches a USB security key, and its WebAuthn signature is verified on-chain.
 
 > Testnet only. Nothing here touches mainnet or real money. Never enroll a real patient.
 
@@ -16,7 +16,7 @@ Results-based health programs pay for reported activity, and reports are hard to
 
 **Who it is for:** grant holders and donors who pay kader per visit and want each payment tied to evidence the patient produced, and kader who want to be paid on time without a paper claim.
 
-**Why a card tap:** FIDO2 NFC cards cost about EUR 10 ([Token2](https://token2.com/shop/product/token2-t2f2-nfc-card-pin-fido2-1-u2f-security-card-with-pin-complexity-feature)) and need no phone, battery or literacy from the patient. A FIDO developer report says Android supports neither user verification nor discoverable credentials over NFC ([fido-dev](https://groups.google.com/a/fidoalliance.org/g/fido-dev/c/kiBDb6uvqgI)), so the design is tap-only: the card proves presence, not identity.
+**Why a card tap:** FIDO2 NFC cards cost about EUR 10 ([Token2](https://token2.com/shop/product/token2-t2f2-nfc-card-pin-fido2-1-u2f-security-card-with-pin-complexity-feature)) and need no phone, battery or literacy from the patient. A FIDO developer report says Android supports neither user verification nor discoverable credentials over NFC ([fido-dev](https://groups.google.com/a/fidoalliance.org/g/fido-dev/c/kiBDb6uvqgI)), so the design is tap-only: the card proves presence, not identity. USB security keys such as a YubiKey use the same code path. The contract never sees the transport, only the signed bytes.
 
 ## How it works
 
@@ -32,7 +32,7 @@ sequenceDiagram
     S->>P: simulate challenge(visit)
     P-->>S: sha256(contract address || visit)
     S-->>K: challenge, nonce
-    K->>C: navigator.credentials.get over NFC (tap)
+    K->>C: navigator.credentials.get over NFC or USB (tap or touch)
     C-->>K: authenticatorData, clientDataJSON, DER signature
     K->>S: POST /api/visit/submit
     S->>P: record_visit(visit, authData, clientDataJSON, sig), relayer pays the fee
@@ -51,7 +51,7 @@ sequenceDiagram
 |---|---|
 | ![Visit](docs/screenshots/visit.png) | ![Paid, then replay rejected](docs/screenshots/replay.png) |
 
-Screenshots from `make e2e`: the real web app on a Pixel 7 viewport, with Chrome's virtual authenticator as the card, against the canonical deployment below. The kader balance starts at 3 TUSD because `make demo` paid the first visit.
+Screenshots from `make e2e`: the real web app on a Pixel 7 viewport, with Chrome's virtual authenticator as an NFC card, against the canonical deployment below. The kader balance before the visit includes earlier test payments on the same deployment.
 
 ## What is real, simulated, or designed
 
@@ -61,8 +61,9 @@ Screenshots from `make e2e`: the real web app on a Pixel 7 viewport, with Chrome
 | Payment to the kader, replay rejection, kader-swap rejection | **Real**, on testnet, hashes below |
 | TUSD | **Simulated dollar.** A classic asset issued by a throwaway testnet account, used through its Stellar Asset Contract. Not USDC. |
 | Patient card in `make demo` | **Simulated.** A software P-256 authenticator in Node that emits the same bytes as a U2F key over NFC. |
-| Patient card in `make e2e` | **Simulated.** Chrome's virtual authenticator, protocol U2F, transport NFC, driving the real web UI. |
-| Patient card on a real Android phone | **Real hardware run pending.** Checklist in [docs/hardware-run.md](docs/hardware-run.md). Results go in "Real-card run" below. |
+| Patient card in `make e2e` | **Simulated.** Chrome's virtual authenticator driving the real web UI twice: U2F over NFC on a phone viewport, then CTAP2 over USB on a desktop viewport. |
+| Patient card on a real Android phone | **Real hardware run pending.** Checklist in [docs/hardware-run.md](docs/hardware-run.md). Results go in "Real hardware runs" below. |
+| USB security key (YubiKey) in a desktop browser | **Real hardware run pending.** Same checklist, USB section. |
 | Console and relayer server | **Real code**, local development server without login (binds to 127.0.0.1). |
 | Patients | **Fictional** labels ("Patient A") and random handles. |
 | Everything in "Designed, not built" | **Designed only.** No code in this repo. |
@@ -104,7 +105,7 @@ make dev                         # builds web/, serves console + relayer on http
 adb reverse tcp:8787 tcp:8787    # phone's localhost reaches the computer over USB
 ```
 
-Open `http://localhost:8787` in Chrome on the Android phone, enroll a card, then record a visit. Full checklist: [docs/hardware-run.md](docs/hardware-run.md). Desktop check without hardware: keep `make dev` running and run `make e2e`.
+Open `http://localhost:8787` in Chrome on the Android phone, enroll a card, then record a visit. Full checklist: [docs/hardware-run.md](docs/hardware-run.md). With a USB security key instead: open `http://localhost:8787` in Chrome or Edge on the same computer and touch the key when asked. Check without hardware: keep `make dev` running and run `make e2e`.
 
 ## Deployment on testnet
 
@@ -122,23 +123,27 @@ Canonical run of `make demo` from a clean clone, 2026-12-21, followed by `make e
 | Enroll software card | [`c07d55c4…26bd247c`](https://stellar.expert/explorer/testnet/tx/c07d55c46eebfd91f449905c03445f2d16e833703f18e2b70e83935926bd247c) |
 | **Paid visit** (kader 0 to 3 TUSD) | [`f45dad34…eb927419`](https://stellar.expert/explorer/testnet/tx/f45dad348e5152fdd9d93b5b1a974cc49b07f3e323e8cb07231f0fd0eb927419) |
 | **Replay, rejected on-chain** (`NonceUsed`, failed tx) | [`bcf94b30…82279d10`](https://stellar.expert/explorer/testnet/tx/bcf94b303e4f01c066526a5a64903f2792eb7c457d33975ccdc0d7c582279d10) |
-| Web app, enroll (virtual authenticator) | [`f02187b1…b7ae1662`](https://stellar.expert/explorer/testnet/tx/f02187b1c6e4958d36b05b74e82345234483ed0209b8f8e02e4df7bcb7ae1662) |
-| Web app, paid visit (kader 3 to 6 TUSD) | [`039b9472…490ff0c0`](https://stellar.expert/explorer/testnet/tx/039b947212a26a99e64df0fffbd7b1afc05dc1637375773266ef46d0490ff0c0) |
-| Web app, replay rejected on-chain | [`930acba3…bec173ea`](https://stellar.expert/explorer/testnet/tx/930acba32a1fc102f348914f657ce62bd1c8c45fa498da0da6c80292bec173ea) |
+| Web app, virtual NFC card: enroll | [`999a7bb5…89fbbb0f`](https://stellar.expert/explorer/testnet/tx/999a7bb580eaaab35ca18546fc3fa9313bed31374a9bb3945963ffe189fbbb0f) |
+| Web app, virtual NFC card: paid visit (kader 6 to 9 TUSD) | [`e320ad5b…7c556cac`](https://stellar.expert/explorer/testnet/tx/e320ad5b23205042ebdb7fcbd29e28d240b50daecf491164efbb3ed87c556cac) |
+| Web app, virtual NFC card: replay rejected on-chain | [`aa691cf5…d55ead1c`](https://stellar.expert/explorer/testnet/tx/aa691cf52f15da597ac7abf0c151caf0be406a6903bac727f2c899ddd55ead1c) |
+| Web app, virtual USB key: enroll | [`dc14b847…9eb5704b`](https://stellar.expert/explorer/testnet/tx/dc14b8476f71fe27e089776e2f1fae0db378183c251e0f25c5bfde929eb5704b) |
+| Web app, virtual USB key: paid visit (kader 9 to 12 TUSD) | [`6dcb05ec…5a0a63ef`](https://stellar.expert/explorer/testnet/tx/6dcb05ec203d2da8c54520aa5a67422be616214614b72a7f3da069725a0a63ef) |
+| Web app, virtual USB key: replay rejected on-chain | [`ed5ca0fb…3904a108`](https://stellar.expert/explorer/testnet/tx/ed5ca0fb2855ad4db30138f78e05ce1a83318fd54e9603aaebd9be493904a108) |
 
 The paid visit was charged 1,629,919 stroops (0.163 XLM) in network fees, including rent for the new nonce entry. The rejected replay was charged 11,098 stroops.
 
-### Real-card run
+### Real hardware runs
 
-To be filled in after the hardware run ([docs/hardware-run.md](docs/hardware-run.md)).
+To be filled in after each hardware run ([docs/hardware-run.md](docs/hardware-run.md)).
 
-| Item | Value |
-|------|-------|
-| `care_program` contract | _pending_ |
-| Enroll real card | _pending_ |
-| Paid visit from a real card tap | _pending_ |
-| Replay rejected | _pending_ |
-| Video | _pending_ |
+| Item | Android phone + NFC card | USB security key (YubiKey) |
+|------|--------------------------|----------------------------|
+| Browser | _pending_ | _pending_ |
+| `care_program` contract | _pending_ | _pending_ |
+| Enroll | _pending_ | _pending_ |
+| Paid visit | _pending_ | _pending_ |
+| Replay rejected | _pending_ | _pending_ |
+| Video | _pending_ | _pending_ |
 
 ## Threat model
 

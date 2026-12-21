@@ -1,6 +1,8 @@
-# Hardware run: Android phone + FIDO2 NFC card
+# Hardware run: Android phone + FIDO2 NFC card, or a USB security key
 
 This checklist records a real card tap paying a kader on Stellar testnet. The headless `make demo` uses a software authenticator. This run replaces it with a physical card and a phone.
+
+No NFC? A USB security key such as a YubiKey works with the same app and contract. See [USB security key](#usb-security-key-desktop) below.
 
 Never enroll a real patient. Use a test card and the fictional labels the app assigns.
 
@@ -18,10 +20,10 @@ Before touching the phone, confirm the web flow with Chrome's virtual authentica
 ```bash
 make setup        # fresh deployment, writes .env and deployments/testnet.json
 make dev          # terminal 1: console + relayer on http://localhost:8787
-make e2e          # terminal 2: drives the UI with a virtual U2F/NFC authenticator
+make e2e          # terminal 2: drives the UI with a virtual NFC card, then a virtual USB key
 ```
 
-To do the same by hand in desktop Chrome: open http://localhost:8787, open DevTools, then More tools, then WebAuthn. Tick "Enable virtual authenticator environment" and add an authenticator with protocol **U2F**, transport **NFC**, resident key **off**, user verification **off**. Then follow steps 4 and 5 below with mouse clicks instead of taps.
+To do the same by hand in desktop Chrome: open http://localhost:8787, open DevTools, then More tools, then WebAuthn. Tick "Enable virtual authenticator environment" and add an authenticator with protocol **U2F**, transport **NFC** (or **USB**), resident key **off**, user verification **off**. Then follow steps 4 and 5 below with mouse clicks instead of taps.
 
 ## 2. Phone setup
 
@@ -72,6 +74,20 @@ Paste into the "Real-card run" section of README.md:
 - the video link.
 
 Each hash opens at `https://stellar.expert/explorer/testnet/tx/<hash>`. Check that the visit transaction shows a 3 TUSD transfer from the program contract to the kader.
+
+## USB security key (desktop)
+
+For a FIDO2 or U2F key without NFC, for example a USB YubiKey.
+
+1. Run `make setup` (skip if already done) and keep `make dev` running.
+2. Plug the key into the same computer and open **http://localhost:8787** in Chrome or Edge.
+   - On Windows with WSL2: run `make dev` inside WSL and open the address in the Windows browser. WSL2 forwards `localhost` to Windows, and the browser reaches the key through Windows. WSL itself cannot see USB keys, so a browser inside WSL would not find it.
+3. **Enroll card**, then **Enroll a new card**. The browser or operating system shows a security key prompt. Touch the key when it blinks. The page shows **Enrolled as Patient X** with the enroll transaction.
+4. **Visit**, select that patient, **Tap patient card**, touch the key. The page shows **Paid 3 TUSD**, the kader balance before and after, and the transaction.
+5. **Replay this signature**. Expected: **Rejected: NonceUsed (#3)** with the failed transaction.
+6. Record the three hashes and the browser used in the "USB security key" column of "Real hardware runs" in README.md.
+
+If the key has a FIDO2 PIN, the browser or operating system may ask for it. Entering it is fine: the contract requires user presence (a touch), not user verification.
 
 ## Troubleshooting
 

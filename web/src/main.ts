@@ -39,7 +39,7 @@ function describeError(err: unknown): { title: string; detail: string } {
     return { title: `${err.errorName}${code}`, detail: err.message };
   }
   if (err instanceof DOMException && err.name === "NotAllowedError") {
-    return { title: "Card prompt closed", detail: "The tap was cancelled or timed out. Try again." };
+    return { title: "Card prompt closed", detail: "The tap or touch was cancelled or timed out. Try again." };
   }
   if (err instanceof DOMException && err.name === "InvalidStateError") {
     return { title: "Card already registered", detail: "This card already holds a credential for this site." };
@@ -123,7 +123,7 @@ async function renderVisit(): Promise<void> {
       h(
         "p",
         { class: "lede" },
-        "Pick the patient, then hold their card to the back of the phone. The program pays only if the card signs this visit.",
+        "Pick the patient, then they tap their NFC card on the phone or touch their USB security key. The program pays only if that card or key signs this visit.",
       ),
       patientsBox,
       h("label", { class: "field", for: "service" }, h("span", {}, "Service ", id("Layanan: pendampingan TBC")), service),
@@ -280,7 +280,7 @@ async function renderEnroll(): Promise<void> {
   button.addEventListener("click", async () => {
     if (!config) return;
     button.disabled = true;
-    status.replaceChildren(h("p", { class: "muted" }, "Hold the new card to the phone…"));
+    status.replaceChildren(h("p", { class: "muted" }, "Tap the new card on the phone, or touch the USB key…"));
     try {
       const credential = await createCardCredential(config.rpId);
       status.replaceChildren(h("p", { class: "muted" }, "Admin is signing the enrollment on Stellar…"));
@@ -309,7 +309,7 @@ async function renderEnroll(): Promise<void> {
       h(
         "p",
         { class: "lede" },
-        "Puskesmas staff register a FIDO2 card. The program admin signs the enrollment on Stellar. The patient gets a random handle and a fictional label, never a name or ID number.",
+        "Puskesmas staff register a FIDO2 NFC card or USB security key. The program admin signs the enrollment on Stellar. The patient gets a random handle and a fictional label, never a name or ID number.",
       ),
       button,
       status,

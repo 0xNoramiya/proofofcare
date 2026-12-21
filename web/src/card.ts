@@ -1,7 +1,9 @@
-// WebAuthn calls for a FIDO2 NFC card.
+// WebAuthn calls for a roaming FIDO2 authenticator: an NFC card tapped on an
+// Android phone, or a USB security key such as a YubiKey on a phone or desktop.
 //
 // Android only offers the NFC security-key path when nothing asks for user
 // verification or a resident (discoverable) key, so both stay "discouraged".
+// USB keys accept the same options: they sign after a touch.
 
 export function b64urlEncode(buffer: ArrayBuffer | Uint8Array): string {
   const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
