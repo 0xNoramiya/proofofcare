@@ -3,7 +3,7 @@
 
 NPM_STAMP := node_modules/.package-lock.json
 
-.PHONY: help install check test lint build setup dev demo e2e relayer clean
+.PHONY: help install check test lint build setup dev demo e2e relayer cctp clean
 
 help:
 	@echo "make check   verify toolchain versions and testnet reachability"
@@ -15,6 +15,7 @@ help:
 	@echo "make demo    fresh deployment + headless end-to-end checks, about 8 min (software cards)"
 	@echo "make e2e     browser test with a virtual authenticator (needs make dev running)"
 	@echo "make relayer start an OpenZeppelin Relayer in Docker that pays fees (optional)"
+	@echo "make cctp    USDC from Arc testnet to a grant address with Circle CCTP, then a paid visit (optional)"
 
 $(NPM_STAMP): package.json package-lock.json app/package.json web/package.json
 	npm ci
@@ -46,6 +47,9 @@ demo: $(NPM_STAMP)
 
 relayer: $(NPM_STAMP)
 	npm run relayer
+
+cctp: $(NPM_STAMP)
+	npm run cctp
 
 e2e: $(NPM_STAMP)
 	npx playwright install chromium-headless-shell

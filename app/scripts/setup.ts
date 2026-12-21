@@ -69,7 +69,7 @@ export function buildContract(): void {
 }
 
 /** Uploads a Wasm and checks the network stored exactly the local bytes. */
-async function uploadWasm(server: rpc.Server, source: Keypair, wasm: Buffer) {
+export async function uploadWasm(server: rpc.Server, source: Keypair, wasm: Buffer) {
   const upload = await submitOperation(server, source, Operation.uploadContractWasm({ wasm }), {
     soroban: true,
   });

@@ -14,6 +14,7 @@ export const WASM_PATH = join(WASM_DIR, "care_program.wasm");
 export const ORACLE_WASM_PATH = join(WASM_DIR, "fx_oracle.wasm");
 export const CARD_ACCOUNT_WASM_PATH = join(WASM_DIR, "card_account.wasm");
 export const PATIENT_ACCOUNT_WASM_PATH = join(WASM_DIR, "patient_account.wasm");
+export const GRANT_RECEIVER_WASM_PATH = join(WASM_DIR, "grant_receiver.wasm");
 export const WEB_DIST = join(ROOT, "web", "dist");
 
 /** Names of the secrets setup writes to .env. Never logged, never committed. */
