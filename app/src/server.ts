@@ -380,4 +380,8 @@ serve({ fetch: app.fetch, port: config.port, hostname: host }, () => {
   console.log(`  RP_ID=${config.rpId} ORIGIN=${config.origin}`);
   console.log(`  care_program ${programId}`);
   console.log(`  kader        ${kader}`);
+  if (config.rpId === "localhost") {
+    console.log(`  Phone (USB debugging on): adb reverse tcp:${config.port} tcp:${config.port}`);
+    console.log(`  then open http://localhost:${config.port} in Chrome on the phone.`);
+  }
 });

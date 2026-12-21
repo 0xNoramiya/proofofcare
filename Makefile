@@ -1,0 +1,52 @@
+# Every target has an npm equivalent for Windows users: `npm run <target>`
+# (run `npm ci` once first; make does that for you).
+
+NPM_STAMP := node_modules/.package-lock.json
+
+.PHONY: help install check test lint build setup dev demo e2e clean
+
+help:
+	@echo "make check   verify toolchain versions and testnet reachability"
+	@echo "make test    contract tests, TypeScript typecheck, vitest (no network)"
+	@echo "make lint    cargo fmt --check and clippy -D warnings"
+	@echo "make build   build the contract Wasm and the web app"
+	@echo "make setup   fresh testnet deployment: keys, TUSD, care_program, kaders"
+	@echo "make dev     build the web app and serve console + relayer on :8787"
+	@echo "make demo    fresh deployment + headless end-to-end run (software card)"
+	@echo "make e2e     browser test with a virtual authenticator (needs make dev running)"
+
+$(NPM_STAMP): package.json package-lock.json app/package.json web/package.json
+	npm ci
+	@touch $@
+
+install: $(NPM_STAMP)
+
+check: $(NPM_STAMP)
+	npm run check
+
+test: $(NPM_STAMP)
+	npm test
+
+lint:
+	npm run lint:contract
+
+build: $(NPM_STAMP)
+	npm run build:contract
+	npm run build:web
+
+setup: $(NPM_STAMP)
+	npm run setup
+
+dev: $(NPM_STAMP)
+	npm run dev
+
+demo: $(NPM_STAMP)
+	npm run demo
+
+e2e: $(NPM_STAMP)
+	npx playwright install chromium-headless-shell
+	npm run e2e
+
+clean:
+	cargo clean
+	rm -rf web/dist
