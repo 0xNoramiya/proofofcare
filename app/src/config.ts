@@ -1,0 +1,131 @@
+// Paths, environment and the public deployment record shared by the server and scripts.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Keypair } from "@stellar/stellar-sdk";
+
+export const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+export const ENV_PATH = join(ROOT, ".env");
+export const DEPLOYMENT_PATH = join(ROOT, "deployments", "testnet.json");
+export const PATIENTS_PATH = join(ROOT, "app", "data", "patients.json");
+export const WASM_PATH = join(ROOT, "target", "wasm32v1-none", "release", "care_program.wasm");
+export const WEB_DIST = join(ROOT, "web", "dist");
+
+/** Names of the secrets setup writes to .env. Never logged, never committed. */
+export const SECRET_NAMES = [
+  "ADMIN_SECRET",
+  "RELAYER_SECRET",
+  "ISSUER_SECRET",
+  "KADER_SECRET",
+  "KADER2_SECRET",
+] as const;
+export type SecretName = (typeof SECRET_NAMES)[number];
+
+export function loadEnv(): void {
+  if (existsSync(ENV_PATH)) {
+    process.loadEnvFile(ENV_PATH);
+  }
+}
+
+export interface Settings {
+  port: number;
+  rpId: string;
+  origin: string;
+}
+
+export function settings(): Settings {
+  const port = Number(process.env.PORT ?? 8787);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+    throw new Error(`PORT must be a TCP port, got ${process.env.PORT}`);
+  }
+  return {
+    port,
+    rpId: process.env.RP_ID ?? "localhost",
+    origin: process.env.ORIGIN ?? `http://localhost:${port}`,
+  };
+}
+
+export function keypairFromEnv(name: SecretName): Keypair {
+  const secret = process.env[name];
+  if (!secret) {
+    throw new Error(`${name} is not set. Run \`make setup\` (or \`npm run setup\`) first.`);
+  }
+  return Keypair.fromSecret(secret);
+}
+
+/**
+ * Rewrites .env with fresh secrets while keeping every other line (RP_ID,
+ * ORIGIN, PORT, comments) the user put there.
+ */
+export function writeSecrets(secrets: Record<SecretName, string>): void {
+  const kept = existsSync(ENV_PATH)
+    ? readFileSync(ENV_PATH, "utf8")
+        .split(/\r?\n/)
+        .filter((line) => !SECRET_NAMES.some((name) => line.startsWith(`${name}=`)))
+    : [];
+  while (kept.length > 0 && kept.at(-1) === "") kept.pop();
+  const lines = [...kept, ...SECRET_NAMES.map((name) => `${name}=${secrets[name]}`), ""];
+  writeFileSync(ENV_PATH, lines.join("\n"), { mode: 0o600 });
+  for (const name of SECRET_NAMES) {
+    process.env[name] = secrets[name];
+  }
+}
+
+/** Public values only. This file is committed; secrets never go here. */
+export interface Deployment {
+  network: "testnet";
+  rpcUrl: string;
+  networkPassphrase: string;
+  explorer: string;
+  deployedAt: string;
+  rpId: string;
+  origin: string;
+  accounts: {
+    admin: string;
+    relayer: string;
+    issuer: string;
+    kader: string;
+    kader2: string;
+  };
+  token: {
+    code: string;
+    issuer: string;
+    contractId: string;
+    decimals: number;
+  };
+  careProgram: {
+    contractId: string;
+    wasmHash: string;
+    tariff: string;
+    rpIdHash: string;
+  };
+  /** Setup transactions, by step. */
+  transactions: Record<string, string>;
+  /** Filled in by `make demo`. */
+  demo?: DemoRecord;
+}
+
+export interface DemoRecord {
+  ranAt: string;
+  patientHandle: string;
+  enrollTx: string;
+  visitTx: string;
+  amount: string;
+  kaderBalanceBefore: string;
+  kaderBalanceAfter: string;
+  replayRejectedTx?: string;
+  replayError: string;
+  swappedKaderError: string;
+}
+
+export function readDeployment(): Deployment {
+  if (!existsSync(DEPLOYMENT_PATH)) {
+    throw new Error(`${DEPLOYMENT_PATH} not found. Run \`make setup\` (or \`npm run setup\`) first.`);
+  }
+  return JSON.parse(readFileSync(DEPLOYMENT_PATH, "utf8")) as Deployment;
+}
+
+export function writeDeployment(deployment: Deployment): void {
+  mkdirSync(dirname(DEPLOYMENT_PATH), { recursive: true });
+  writeFileSync(DEPLOYMENT_PATH, `${JSON.stringify(deployment, null, 2)}\n`);
+}

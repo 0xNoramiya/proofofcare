@@ -1,0 +1,50 @@
+{
+  "network": "testnet",
+  "rpcUrl": "https://soroban-testnet.stellar.org",
+  "networkPassphrase": "Test SDF Network ; September 2015",
+  "explorer": "https://stellar.expert/explorer/testnet",
+  "deployedAt": "2026-12-21T13:34:13.434Z",
+  "rpId": "localhost",
+  "origin": "http://localhost:8787",
+  "accounts": {
+    "admin": "GDDQILQK7YLIWWBQXGVHJGXXW47AOUQLZ5XFBQA22BA5TP7KWXWPRUAC",
+    "relayer": "GCTKBLN3Q7CRRS2DML626M3HSNNVSGYPSN2RRRS7Q77KEW35OIZQJRC6",
+    "issuer": "GBJXHNMPRU74MF2UD2YB6A44V4RHXAITAWA5BFERGD2X5YP5O332I775",
+    "kader": "GA7CHLQJDEEXKFAMTTRLARSPCMIA57FDSTEC7A5MI3IKBWYLCKHYPRDR",
+    "kader2": "GDTGVWBMNLRWTIDC2PMFNMIN5P3VMMPIK63KIOM5QIP7LCNXWNCB4XXZ"
+  },
+  "token": {
+    "code": "TUSD",
+    "issuer": "GBJXHNMPRU74MF2UD2YB6A44V4RHXAITAWA5BFERGD2X5YP5O332I775",
+    "contractId": "CBYIRM5HZLHJKW4WMHSCXBTDTQLDH7DW3HBLBT6KE6CWSQY5IGPKAX5P",
+    "decimals": 7
+  },
+  "careProgram": {
+    "contractId": "CB74ELGAFPIJCNQVKUSCDINEBSNTC25YOFV6PHJLOWVYH55VEOFYYLTT",
+    "wasmHash": "79ba2af08056e263f9f9a3ca69acb882e3bb850652675bd0d13183885528132c",
+    "tariff": "30000000",
+    "rpIdHash": "49960de5880e8c687434170f6476605b8fe4aeb9a28632c7995cf3ba831d9763"
+  },
+  "transactions": {
+    "trustline_kader": "a0ed9a4d11700ef0301ce7b53980b8ac907f10c8f21fe36a9273cabcd4dd4291",
+    "trustline_kader2": "650e2756e30fb75bc874e167c72d95f15dc689d3b219ac440ef049c7b43c2dd7",
+    "deploy_token": "90167515d70beaf8002aeed2538ded0bc684f12ce3f284a0cd5a7ec2afa9dfc6",
+    "upload_wasm": "9c1c637b7c6bf3f925410d14c5e0ad5f7b5a3ed5f1e9e87f928e953a9d6a9a94",
+    "deploy_care_program": "317962336e8b676fcbb2f3383ba5ed986b3859712c6edf879fd9b030bc4bb7c6",
+    "fund_program": "0cdbc7c2fa520f9b0ed256df7674d86f00c77122d82ed3fea842c59d47c9ed8d",
+    "register_kader": "251857eb961f118e54af08a658ed403cbce923d5ea91a4bc5265341bcf727345",
+    "register_kader2": "6eda594d9efc3f6b1d8bfb5f15988b9c7b48d1a2abe315893db9d8f6ea9871c1"
+  },
+  "demo": {
+    "ranAt": "2026-12-21T13:34:36.603Z",
+    "patientHandle": "23b6aab0b7f4fec03ed61d2b47bfdd3708e1977a4c31181079c83d36abd2888e",
+    "enrollTx": "9853822ce09dba4c160a4b67b7d8c88b56ff95a0451b729972a2cc5cd9c18052",
+    "visitTx": "edf2538ff45e55fc9959cd3e9d74ef11b9fe0e8867dcb5c84deb7aeb09516da6",
+    "amount": "30000000",
+    "kaderBalanceBefore": "0",
+    "kaderBalanceAfter": "30000000",
+    "replayRejectedTx": "fdbd8f2e39755b0a1fdaa700fee80d377a06c3b6605ed3cced449e0a64cba131",
+    "replayError": "NonceUsed",
+    "swappedKaderError": "BadClientData"
+  }
+}
