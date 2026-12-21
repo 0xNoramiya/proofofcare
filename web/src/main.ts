@@ -687,7 +687,7 @@ async function renderEnroll(): Promise<void> {
       h(
         "p",
         { class: "lede" },
-        "Puskesmas staff register a FIDO2 NFC card or USB security key. The program admin signs the enrollment on Stellar. The patient gets a random handle and a fictional label, never a name or ID number.",
+        "Puskesmas staff register a FIDO2 NFC card or USB security key. The enrollment desk key signs the enrollment on Stellar, through the program's admin account, which lets it do nothing else. The patient gets a random handle and a fictional label, never a name or ID number.",
       ),
       h(
         "p",
@@ -716,6 +716,14 @@ function renderFooter(cfg: AppConfig): void {
       {},
       h("dt", {}, "Program contract"),
       h("dd", {}, link("contract", cfg.contractId)),
+      h("dt", {}, "Program admin"),
+      h(
+        "dd",
+        {},
+        link("contract", cfg.adminAccount.contractId),
+        ` smart account. This console signs only under rule ${cfg.adminAccount.deskRule}: ` +
+          `${cfg.adminAccount.deskFunctions.join(", ")}, until ledger ${cfg.adminAccount.deskValidUntilLedger}`,
+      ),
       h("dt", {}, "Rupiah oracle"),
       h("dd", {}, link("contract", cfg.oracleId)),
       h("dt", {}, "Kader"),

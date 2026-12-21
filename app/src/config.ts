@@ -15,6 +15,7 @@ export const ORACLE_WASM_PATH = join(WASM_DIR, "fx_oracle.wasm");
 export const CARD_ACCOUNT_WASM_PATH = join(WASM_DIR, "card_account.wasm");
 export const PATIENT_ACCOUNT_WASM_PATH = join(WASM_DIR, "patient_account.wasm");
 export const GRANT_RECEIVER_WASM_PATH = join(WASM_DIR, "grant_receiver.wasm");
+export const ALLOWLIST_WASM_PATH = join(WASM_DIR, "function_allowlist.wasm");
 export const WEB_DIST = join(ROOT, "web", "dist");
 
 /** Names of the secrets setup writes to .env. Never logged, never committed. */
@@ -27,6 +28,7 @@ export const SECRET_NAMES = [
   "KADER2_SECRET",
   "AUDITOR_SECRET",
   "CLINICIAN_SECRET",
+  "ENROLLER_SECRET",
 ] as const;
 export type SecretName = (typeof SECRET_NAMES)[number];
 
@@ -122,6 +124,28 @@ export interface Deployment {
       maxBonusPayout: string;
     };
   };
+  /**
+   * The program's admin: an OpenZeppelin smart account (Smart Account Kit's
+   * testnet build of stellar-accounts 0.8.0). The default rule's signer is the
+   * program holder's key; the enrollment desk rule lets one more key call only
+   * `enroll` and `enroll_account` on this program until `validUntilLedger`.
+   */
+  adminAccount: {
+    contractId: string;
+    wasmHash: string;
+    ed25519Verifier: string;
+    /** Public key (G form) of the default rule's Ed25519 signer: `accounts.admin`. */
+    holder: string;
+    enrollmentDesk: {
+      ruleId: number;
+      name: string;
+      /** Public key (G form) of the rule's Ed25519 signer, whose secret is ENROLLER_SECRET. */
+      signer: string;
+      functions: string[];
+      validUntilLedger: number;
+      policy: { contractId: string; wasmHash: string };
+    };
+  };
   /** Uploaded Wasm for the caregiver path. One instance of each is deployed per card and per patient. */
   accountWasm: {
     cardAccount: string;
@@ -183,6 +207,16 @@ export interface DemoRecord {
   };
   /** A visit whose fee the OpenZeppelin Relayer paid with a fee bump. */
   sponsored?: { visitTx: string; relayerAccount: string; source: string; feeStroops: string };
+  /** The admin smart account's rules: refusals for the desk key, and a rule added, used and removed. */
+  adminAccount?: {
+    deskFunctionError: string;
+    deskDefaultRuleError: string;
+    teamRuleId: number;
+    teamRuleTx: string;
+    teamEnrollTx: string;
+    removeRuleTx: string;
+    removedRuleError: string;
+  };
   /** Deposits by a throwaway donor to grant deposit addresses (muxed contract addresses). */
   grants?: Array<{ id: string; address: string; amount: string; depositTx: string }>;
 }

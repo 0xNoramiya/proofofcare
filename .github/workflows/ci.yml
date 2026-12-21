@@ -52,6 +52,7 @@ jobs:
           check fx_oracle '.fxOracle.wasmHash // empty'
           check card_account '.accountWasm.cardAccount // empty'
           check patient_account '.accountWasm.patientAccount // empty'
+          check function_allowlist '.adminAccount.enrollmentDesk.policy.wasmHash // empty'
       - uses: actions/upload-artifact@v7
         with:
           name: contracts-wasm
@@ -61,6 +62,7 @@ jobs:
             target/wasm32v1-none/release/card_account.wasm
             target/wasm32v1-none/release/patient_account.wasm
             target/wasm32v1-none/release/grant_receiver.wasm
+            target/wasm32v1-none/release/function_allowlist.wasm
 
   typescript:
     name: TypeScript (typecheck, vitest, web build)

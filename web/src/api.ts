@@ -22,6 +22,8 @@ export interface AppConfig {
   priceTimestamp?: number;
   /** Set when an OpenZeppelin Relayer pays the fees (fee bump). */
   feeSponsor?: { name: string; account: string };
+  /** The program's admin smart account, and the rule this console enrolls under. */
+  adminAccount: { contractId: string; deskRule: number; deskFunctions: string[]; deskValidUntilLedger: number };
 }
 
 export interface Patient {

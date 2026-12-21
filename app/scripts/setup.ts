@@ -1,12 +1,13 @@
 // `make setup`: fresh keys, fresh contracts, every time (testnet resets periodically).
 //
 //  1. generate admin, operator, relayer, issuer, two kaders, an auditor and a
-//     clinician; fund them with friendbot
+//     clinician; fund them with friendbot; generate the enrollment desk key
 //  2. create the kaders' TUSD trustlines (explicitly, no auto-creation)
 //  3. deploy the TUSD Stellar Asset Contract
-//  4. build both contracts and upload their Wasm
+//  4. build the contracts and upload their Wasm
 //  5. deploy fx_oracle and post the USD/IDR rate
-//  6. deploy care_program with its policy
+//  6. deploy the program's admin smart account, care_program with its policy,
+//     and the account's enrollment desk rule
 //  7. mint 1000 TUSD to the program contract
 //  8. register both kaders, the auditor and the clinician; post today's beacon
 //  9. write .env (secrets) and deployments/testnet.json (public values)
@@ -16,6 +17,7 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { Address, Asset, Keypair, Operation, contract, rpc } from "@stellar/stellar-sdk";
 import {
+  ALLOWLIST_WASM_PATH,
   CARD_ACCOUNT_WASM_PATH,
   ORACLE_WASM_PATH,
   PATIENT_ACCOUNT_WASM_PATH,
@@ -37,6 +39,7 @@ import {
   oracleClient,
   rpcServer,
   signAndSubmit,
+  submit,
   submitOperation,
   tokenClient,
 } from "../src/stellar.ts";
@@ -52,7 +55,23 @@ import {
   formatRupiah,
   formatTusd,
 } from "../src/program.ts";
+import {
+  DEFAULT_RULE,
+  SMART_ACCOUNT,
+  addAllowlistRule,
+  callAsAccount,
+  deployAllowlistPolicy,
+  deploySmartAccount,
+  ed25519Signer,
+} from "../src/smartaccount.ts";
 import { sha256, toHex } from "../src/webauthn.ts";
+
+/** What the enrollment desk key may call on the program, and for how long. */
+export const ENROLLMENT_DESK = {
+  name: "Enrollment desk",
+  functions: ["enroll", "enroll_account"],
+  validLedgers: 17_280 * 30,
+} as const;
 
 type Log = (line: string) => void;
 
@@ -143,6 +162,10 @@ export async function runSetup(log: Log = console.log): Promise<Deployment> {
   };
   await Promise.all(Object.values(keys).map((k) => friendbot(server, k.publicKey())));
   for (const [role, k] of Object.entries(keys)) log(`    ${role.padEnd(9)} ${k.publicKey()}`);
+  // An Ed25519 signer of the admin account's desk rule. It holds no XLM and
+  // never sends a transaction itself.
+  const enroller = Keypair.random();
+  log(`    enroller  ${enroller.publicKey()} (Ed25519 signer, not funded)`);
 
   const asset = new Asset(TOKEN_CODE, keys.issuer.publicKey());
 
@@ -180,6 +203,8 @@ export async function runSetup(log: Log = console.log): Promise<Deployment> {
   record("upload_card_account_wasm", cardAccountUpload.tx);
   const patientAccountUpload = await uploadWasm(server, keys.admin, readFileSync(PATIENT_ACCOUNT_WASM_PATH));
   record("upload_patient_account_wasm", patientAccountUpload.tx);
+  const allowlistUpload = await uploadWasm(server, keys.admin, readFileSync(ALLOWLIST_WASM_PATH));
+  record("upload_function_allowlist_wasm", allowlistUpload.tx);
 
   log("[5/9] Deploying fx_oracle and posting the USD/IDR rate");
   const oracleDeploy = await deployContract(server, keys.admin, oracleWasm, oracleUpload.wasmHash, {
@@ -197,10 +222,15 @@ export async function runSetup(log: Log = console.log): Promise<Deployment> {
   record("post_rate", rateTx);
   log(`    rate      1 USD = ${rate.usdIdr} IDR (${rate.source}, ${rate.date})`);
 
-  log("[6/9] Deploying care_program");
+  log("[6/9] Deploying the program's admin account (OpenZeppelin smart account) and care_program");
+  const holder = ed25519Signer(keys.admin);
+  const desk = ed25519Signer(enroller);
+  const adminAccount = await deploySmartAccount(server, keys.admin, [holder]);
+  record("deploy_admin_account", adminAccount.tx);
+  log(`    admin     ${adminAccount.contractId} (default rule: the admin key)`);
   const rpIdHash = sha256(rpId);
   const programDeploy = await deployContract(server, keys.admin, programWasm, programUpload.wasmHash, {
-    admin: keys.admin.publicKey(),
+    admin: adminAccount.contractId,
     operator: keys.operator.publicKey(),
     token: tokenId,
     oracle: oracleId,
@@ -216,6 +246,22 @@ export async function runSetup(log: Log = console.log): Promise<Deployment> {
       `${POLICY.auditRateBps / 100}% audited, ${POLICY.auditWindow} s window, ${formatRupiah(POLICY.bonusFiat)} bonus`,
   );
   log(`    caps      ${formatTusd(POLICY.maxVisitPayout)} per visit, ${formatTusd(POLICY.maxBonusPayout)} per bonus`);
+  const allowlist = await deployAllowlistPolicy(server, keys.admin, allowlistUpload.wasmHash);
+  record("deploy_function_allowlist", allowlist.tx);
+  const validUntil = (await server.getLatestLedger()).sequence + ENROLLMENT_DESK.validLedgers;
+  const deskRule = await addAllowlistRule(
+    server,
+    keys.admin,
+    adminAccount.contractId,
+    [holder],
+    { ...ENROLLMENT_DESK, contract: contractId, validUntil, signers: [desk], policy: allowlist.contractId },
+    (tx) => submit(server, tx),
+  );
+  record("add_enrollment_desk_rule", deskRule.tx);
+  log(
+    `    rule ${deskRule.ruleId}    ${ENROLLMENT_DESK.name}: the enroller key may call ${ENROLLMENT_DESK.functions.join(", ")} ` +
+      `until ledger ${validUntil} (function_allowlist ${allowlist.contractId})`,
+  );
 
   log(`[7/9] Minting ${formatTusd(PROGRAM_FUNDING)} to the program`);
   const issuerToken = await tokenClient(tokenId, keys.issuer);
@@ -224,23 +270,22 @@ export async function runSetup(log: Log = console.log): Promise<Deployment> {
 
   log("[8/9] Registering kaders, auditor and clinician; posting today's beacon");
   const program = await careProgramClient(contractId, keys.admin);
-  for (const role of ["kader", "kader2"] as const) {
-    const out = await signAndSubmit(
-      await program.register_kader({ kader: keys[role].publicKey() }),
-      program.spec,
+  // The admin is the smart account: the admin key signs under the default rule.
+  const asHolder = async (method: string, role: keyof typeof keys, arg: string) => {
+    const tx = await callAsAccount(
+      server,
+      keys.admin,
+      { contractId, method, args: program.spec.funcArgsToScVals(method, { [arg]: keys[role].publicKey() }) },
+      adminAccount.contractId,
+      [holder],
+      [DEFAULT_RULE],
     );
-    record(`register_${role}`, out.hash);
-  }
-  const auditor = await signAndSubmit(
-    await program.register_auditor({ auditor: keys.auditor.publicKey() }),
-    program.spec,
-  );
-  record("register_auditor", auditor.hash);
-  const clinician = await signAndSubmit(
-    await program.register_clinician({ clinician: keys.clinician.publicKey() }),
-    program.spec,
-  );
-  record("register_clinician", clinician.hash);
+    record(`register_${role}`, (await submit(server, tx)).hash);
+  };
+  await asHolder("register_kader", "kader", "kader");
+  await asHolder("register_kader", "kader2", "kader");
+  await asHolder("register_auditor", "auditor", "auditor");
+  await asHolder("register_clinician", "clinician", "clinician");
   const beacon = await ensureBeacon(await careProgramClient(contractId, keys.operator));
   if (beacon.tx) record("post_beacon", beacon.tx);
   const quote = (await program.quote()).result.unwrap();
@@ -256,6 +301,7 @@ export async function runSetup(log: Log = console.log): Promise<Deployment> {
     KADER2_SECRET: keys.kader2.secret(),
     AUDITOR_SECRET: keys.auditor.secret(),
     CLINICIAN_SECRET: keys.clinician.secret(),
+    ENROLLER_SECRET: enroller.secret(),
   });
   const deployment: Deployment = {
     network: "testnet",
@@ -296,6 +342,20 @@ export async function runSetup(log: Log = console.log): Promise<Deployment> {
         minVisitsForBonus: POLICY.minVisitsForBonus,
         maxVisitPayout: POLICY.maxVisitPayout.toString(),
         maxBonusPayout: POLICY.maxBonusPayout.toString(),
+      },
+    },
+    adminAccount: {
+      contractId: adminAccount.contractId,
+      wasmHash: SMART_ACCOUNT.wasmHash,
+      ed25519Verifier: SMART_ACCOUNT.ed25519Verifier,
+      holder: keys.admin.publicKey(),
+      enrollmentDesk: {
+        ruleId: deskRule.ruleId,
+        name: ENROLLMENT_DESK.name,
+        signer: enroller.publicKey(),
+        functions: [...ENROLLMENT_DESK.functions],
+        validUntilLedger: validUntil,
+        policy: { contractId: allowlist.contractId, wasmHash: toHex(allowlistUpload.wasmHash) },
       },
     },
     accountWasm: {

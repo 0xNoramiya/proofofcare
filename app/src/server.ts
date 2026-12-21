@@ -2,10 +2,14 @@
 // the WebAuthn credential (bound to RP_ID) works for enroll, visit and audit.
 //
 // The relayer only pays fees: record_visit needs no account authorization, the
-// card's signature is the authority. Enrollment is signed by the program admin,
-// the daily beacon and the rupiah price by the operator, audits by the auditor
-// and outcomes by the clinician. In a real program each role is a different
-// person with their own key; this console holds them all for the demo.
+// card's signature is the authority. The program's admin is a smart account
+// (OpenZeppelin stellar-accounts): this console holds only its enrollment desk
+// key, which the account lets call `enroll` and `enroll_account` and nothing
+// else. The admin key that registers kaders, auditors and clinicians stays with
+// `make setup`. The daily beacon and the rupiah price are signed by the
+// operator, audits by the auditor and outcomes by the clinician. In a real
+// program each role is a different person with their own key; this console
+// holds those for the demo.
 //
 // A patient enrolled through a caregiver is a `patient_account` contract. Its
 // visits and audits go through record_visit_for and pass_audit_for, which the
@@ -28,6 +32,7 @@ import {
 import { beginDelegated, deployCardAccount, deployPatientAccount, type PendingDelegatedCall } from "./delegation.ts";
 import { grantAddress, grantDeposits, totalsByGrant, type GrantDeposit } from "./grants.ts";
 import { ozRelayerFromFile, submitSponsored } from "./ozrelayer.ts";
+import { callAsAccount, ed25519Signer } from "./smartaccount.ts";
 import { ensureBeacon, refreshRateIfOlder } from "./operator.ts";
 import {
   OUTCOME_CURED,
@@ -82,6 +87,10 @@ if (!deployment.accountWasm) {
   throw new Error("deployments/testnet.json predates caregiver accounts. Run `make setup`.");
 }
 const accountWasm = deployment.accountWasm;
+if (!deployment.adminAccount) {
+  throw new Error("deployments/testnet.json predates the admin smart account. Run `make setup`.");
+}
+const adminAccount = deployment.adminAccount;
 if (deployment.rpId !== config.rpId) {
   console.warn(
     `warning: the contract was deployed for RP_ID "${deployment.rpId}" but the server runs with ` +
@@ -89,7 +98,7 @@ if (deployment.rpId !== config.rpId) {
   );
 }
 
-const admin = keypairFromEnv("ADMIN_SECRET");
+const desk = ed25519Signer(keypairFromEnv("ENROLLER_SECRET"));
 const auditorKeys = keypairFromEnv("AUDITOR_SECRET");
 const stellarRpc = rpcServer();
 // With `make relayer`, an OpenZeppelin Relayer pays the fees of the calls the
@@ -98,7 +107,6 @@ const stellarRpc = rpcServer();
 const feeSponsor = ozRelayerFromFile();
 const send = feeSponsor ? (tx: Transaction) => submitSponsored(stellarRpc, feeSponsor, tx) : (tx: Transaction) => submit(stellarRpc, tx);
 if (feeSponsor) console.log(`fees paid by the OpenZeppelin Relayer at ${feeSponsor.url} (account ${feeSponsor.account})`);
-const adminProgram = await careProgramClient(programId, admin);
 const relayProgram = await careProgramClient(programId, relayer);
 const operatorProgram = await careProgramClient(programId, keypairFromEnv("OPERATOR_SECRET"));
 const auditorProgram = await careProgramClient(programId, auditorKeys);
@@ -246,6 +254,8 @@ const ERROR_TEXT: Record<string, string> = {
   InvalidOutcome: "Unknown outcome code.",
   InvalidSignature: "The signature does not verify against the enrolled card.",
   AuthorizationFailed: "The patient's account did not authorize this call (not a registered caregiver's card).",
+  EnrollmentDeskRefused:
+    "The program's admin account refused the enrollment desk key: its rule has expired or was removed. Run `make setup`.",
   OriginMismatch: "The assertion was made on a different origin than this server.",
 };
 
@@ -365,6 +375,31 @@ function decodeTxError(err: TxError): DecodedError {
   return detail.includes("Error(Auth, InvalidAction)") && !webauthn ? { name: "AuthorizationFailed", detail } : decoded;
 }
 
+/**
+ * Enrolls through the admin account's enrollment desk rule: the desk key signs,
+ * the account checks the rule and its function_allowlist policy, the relayer
+ * submits. A refusal by the account reads as EnrollmentDeskRefused; the
+ * program's own errors (AlreadyEnrolled) pass through.
+ */
+async function enrollAtDesk(method: "enroll" | "enroll_account", args: Record<string, unknown>) {
+  try {
+    const tx = await callAsAccount(
+      stellarRpc,
+      relayer,
+      { contractId: programId, method, args: spec.funcArgsToScVals(method, args) },
+      adminAccount.contractId,
+      [desk],
+      [adminAccount.enrollmentDesk.ruleId],
+    );
+    return await send(tx);
+  } catch (err) {
+    if (err instanceof TxError && err.decoded?.detail.includes("Error(Auth, InvalidAction)")) {
+      throw new TxError(err.message, err.hash, { name: "EnrollmentDeskRefused", detail: err.decoded.detail });
+    }
+    throw err;
+  }
+}
+
 function visitEntry(nonce: string): VisitEntry {
   const entry = loadVisits().find((v) => v.nonce === nonce);
   if (!entry) throw new BadRequest("unknown visit");
@@ -410,6 +445,12 @@ app.get("/api/config", async (c) => {
     auditWindow: policy.auditWindow,
     priceTimestamp: price ? Number(price.timestamp) : undefined,
     feeSponsor: feeSponsor ? { name: "OpenZeppelin Relayer", account: feeSponsor.account } : undefined,
+    adminAccount: {
+      contractId: adminAccount.contractId,
+      deskRule: adminAccount.enrollmentDesk.ruleId,
+      deskFunctions: adminAccount.enrollmentDesk.functions,
+      deskValidUntilLedger: adminAccount.enrollmentDesk.validUntilLedger,
+    },
   });
 });
 
@@ -443,20 +484,17 @@ app.post("/api/enroll", async (c) => {
   if (body.caregiver === true) {
     // The card belongs to a caregiver: it becomes a Stellar account, and the
     // patient gets an account that delegates to it.
-    const card = await deployCardAccount(stellarRpc, admin, accountWasm.cardAccount, {
+    const card = await deployCardAccount(stellarRpc, relayer, accountWasm.cardAccount, {
       rpIdHash: createHash("sha256").update(config.rpId).digest(),
       publicKey: pubkey,
       credentialId,
     });
-    const account = await deployPatientAccount(stellarRpc, admin, accountWasm.patientAccount, {
-      admin: admin.publicKey(),
+    const account = await deployPatientAccount(stellarRpc, relayer, accountWasm.patientAccount, {
+      admin: adminAccount.contractId,
       program: programId,
       caregivers: [card.contractId],
     });
-    const { hash } = await signAndSubmit(
-      await adminProgram.enroll_account({ patient: handle, account: account.contractId }),
-      spec,
-    );
+    const { hash } = await enrollAtDesk("enroll_account", { patient: handle, account: account.contractId });
     Object.assign(entry, {
       enrollTx: hash,
       account: account.contractId,
@@ -465,14 +503,11 @@ app.post("/api/enroll", async (c) => {
       caregiverTx: card.hash,
     });
   } else {
-    const { hash } = await signAndSubmit(
-      await adminProgram.enroll({
-        patient: handle,
-        pubkey: Buffer.from(pubkey),
-        cred_id: Buffer.from(credentialId),
-      }),
-      spec,
-    );
+    const { hash } = await enrollAtDesk("enroll", {
+      patient: handle,
+      pubkey: Buffer.from(pubkey),
+      cred_id: Buffer.from(credentialId),
+    });
     entry.enrollTx = hash;
   }
   save(PATIENTS_PATH, [...patients, entry]);

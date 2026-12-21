@@ -113,13 +113,13 @@ export interface PendingDelegatedCall {
   finish(tap: CardSignature): Promise<Transaction>;
 }
 
-function simulationFailure(sim: rpc.Api.SimulateTransactionResponse): TxError | undefined {
+export function simulationFailure(sim: rpc.Api.SimulateTransactionResponse): TxError | undefined {
   if (!rpc.Api.isSimulationError(sim)) return undefined;
   const detail = simulationErrorText(sim);
   return new TxError(`simulation failed: ${sim.error}`, undefined, decodeError(detail));
 }
 
-function credentialAddress(entry: xdr.SorobanAuthorizationEntry): string | undefined {
+export function credentialAddress(entry: xdr.SorobanAuthorizationEntry): string | undefined {
   const credentials = entry.credentials;
   if (credentials.type === "sorobanCredentialsAddress") return Address.fromScAddress(credentials.address.address).toString();
   if (credentials.type === "sorobanCredentialsAddressV2") return Address.fromScAddress(credentials.addressV2.address).toString();

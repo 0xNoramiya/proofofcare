@@ -15,8 +15,12 @@
 // 10. per-grant deposit addresses (Protocol 30 muxed contract addresses): a donor
 //     pays two grants' W addresses; the program is credited and the token's events
 //     carry each grant ID
-// 11. the same contract reads Reflector's testnet FX feed (EUR)
-// 12. if `make relayer` ran: a visit whose fee an OpenZeppelin Relayer pays (fee bump)
+// 11. the program's admin is an OpenZeppelin smart account: every enrollment above
+//     was signed by the enrollment desk key, which is refused for anything but
+//     enroll and enroll_account, and for the default rule; a rule the holder
+//     removes stops working
+// 12. the same contract reads Reflector's testnet FX feed (EUR)
+// 13. if `make relayer` ran: a visit whose fee an OpenZeppelin Relayer pays (fee bump)
 // Exits non-zero if any expectation failed.
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -24,6 +28,15 @@ import { Asset, Keypair, Operation, contract } from "@stellar/stellar-sdk";
 import { depositToGrant, grantAddress, grantDeposits, totalsByGrant } from "../src/grants.ts";
 import { ozRelayerFromFile, submitSponsored } from "../src/ozrelayer.ts";
 import {
+  DEFAULT_RULE,
+  accountSpec,
+  addAllowlistRule,
+  callAsAccount,
+  ed25519Signer,
+} from "../src/smartaccount.ts";
+import type { Ed25519Signer } from "smart-account-kit";
+import {
+  ALLOWLIST_WASM_PATH,
   PATIENT_ACCOUNT_WASM_PATH,
   WASM_PATH,
   keypairFromEnv,
@@ -53,6 +66,7 @@ import {
   rpcServer,
   signAndSubmit,
   simulationError,
+  submit,
   submitOperation,
   tokenClient,
   visitDrawnForAudit,
@@ -115,7 +129,6 @@ async function main(): Promise<void> {
 
   const admin = keypairFromEnv("ADMIN_SECRET");
   const relayer = keypairFromEnv("RELAYER_SECRET");
-  const adminProgram = await careProgramClient(programId, admin);
   const relayProgram = await careProgramClient(programId, relayer);
   const operatorProgram = await careProgramClient(programId, keypairFromEnv("OPERATOR_SECRET"));
   const auditorProgram = await careProgramClient(programId, keypairFromEnv("AUDITOR_SECRET"));
@@ -124,17 +137,35 @@ async function main(): Promise<void> {
   const token = await tokenClient(deployment.token.contractId);
   const balanceOf = async (id: string) => (await token.balance({ id })).result;
 
+  // The program's admin is a smart account. Enrollments are signed by the
+  // enrollment desk key under its rule; the relayer submits them.
+  const adminAccount = deployment.adminAccount;
+  const holder = ed25519Signer(admin);
+  const desk = ed25519Signer(keypairFromEnv("ENROLLER_SECRET"));
+  const asAdmin = async (signers: Ed25519Signer[], rule: number, method: string, args: Record<string, unknown>) =>
+    submit(
+      server,
+      await callAsAccount(
+        server,
+        relayer,
+        { contractId: programId, method, args: spec.funcArgsToScVals(method, args) },
+        adminAccount.contractId,
+        signers,
+        [rule],
+      ),
+    );
+  const atDesk = (method: "enroll" | "enroll_account", args: Record<string, unknown>) =>
+    asAdmin([desk], adminAccount.enrollmentDesk.ruleId, method, args);
+  const enrollArgs = (patient: Buffer, card: SoftwareAuthenticator) => ({
+    patient,
+    pubkey: Buffer.from(card.publicKey),
+    cred_id: Buffer.from(card.credentialId),
+  });
+
   const enroll = async (): Promise<Card & { tx: string }> => {
     const card = new SoftwareAuthenticator();
     const patient = randomBytes(32);
-    const { hash } = await signAndSubmit(
-      await adminProgram.enroll({
-        patient,
-        pubkey: Buffer.from(card.publicKey),
-        cred_id: Buffer.from(card.credentialId),
-      }),
-      spec,
-    );
+    const { hash } = await atDesk("enroll", enrollArgs(patient, card));
     return { patient, card, tx: hash };
   };
   const newVisit = async (patient: Buffer, to = kader): Promise<Visit> => ({
@@ -156,7 +187,7 @@ async function main(): Promise<void> {
   };
 
   // ------------------------------------------------------------ rupiah tariff
-  console.log("\n[demo 1/10] Rupiah tariff, converted by the fx_oracle");
+  console.log("\n[demo 1/11] Rupiah tariff, converted by the fx_oracle");
   const rate = deployment.fxOracle.rate;
   const price = BigInt(rate.price);
   const quote = (await relayProgram.quote()).result.unwrap();
@@ -184,12 +215,12 @@ async function main(): Promise<void> {
   console.log(`    operator restores 1 USD = ${rate.usdIdr} IDR  tx ${restoredRateTx}`);
 
   // --------------------------------------------------------- enroll and swap
-  console.log("\n[demo 2/10] Enrolling a software-authenticator patient card");
+  console.log("\n[demo 2/11] Enrolling a software-authenticator patient card");
   const a = await enroll();
   console.log(`    patient  ${toHex(a.patient)} (random pseudonymous handle)`);
   console.log(`    tx ${a.tx}`);
 
-  console.log("\n[demo 3/10] Swapping in the second registered kader after the card signed");
+  console.log("\n[demo 3/11] Swapping in the second registered kader after the card signed");
   const signedForKader = await signVisit(a, await newVisit(a.patient));
   const swapped = await relayProgram.record_visit({
     ...signedForKader,
@@ -200,7 +231,7 @@ async function main(): Promise<void> {
   expectThat("second kader received nothing", (await balanceOf(kader2)) === 0n, formatTusd(await balanceOf(kader2)));
 
   // -------------------------------------------------------------- visit, split
-  console.log("\n[demo 4/10] Visit: challenge with today's beacon, card signs, relayer submits");
+  console.log("\n[demo 4/11] Visit: challenge with today's beacon, card signs, relayer submits");
   const payload = await signVisit(a, await newVisit(a.patient));
   const before = await balanceOf(kader);
   const reservedBefore = (await relayProgram.reserved()).result;
@@ -230,7 +261,7 @@ async function main(): Promise<void> {
   );
 
   // ------------------------------------------------------------------ replay
-  console.log("\n[demo 5/10] Replaying the same signed payload");
+  console.log("\n[demo 5/11] Replaying the same signed payload");
   const replay = await relayProgram.record_visit(payload);
   const replayError = simulationError(replay, spec);
   expectThat("replay is rejected in simulation", replayError?.name === "NonceUsed", errText(replayError));
@@ -252,7 +283,7 @@ async function main(): Promise<void> {
   expectThat("kader was paid only once", (await balanceOf(kader)) === after, formatTusd(await balanceOf(kader)));
 
   // ------------------------------------------------------ beacon, daily limit
-  console.log("\n[demo 6/10] Daily beacon and one paid visit per patient per day");
+  console.log("\n[demo 6/11] Daily beacon and one paid visit per patient per day");
   const b = await enroll();
   const madeUp = await signVisit(b, { ...(await newVisit(b.patient)), beacon: randomBytes(32) });
   const beaconError = simulationError(await relayProgram.record_visit(madeUp), spec);
@@ -270,7 +301,7 @@ async function main(): Promise<void> {
   );
 
   // ------------------------------------------------------------ audit lottery
-  console.log("\n[demo 7/10] Audit lottery, possession check and settlement");
+  console.log("\n[demo 7/11] Audit lottery, possession check and settlement");
   const draws: Array<{ card: Card; nonce: Buffer; held: bigint; tx: string; audit: boolean }> = [
     { card: a, nonce: payload.visit.nonce, held: paidVisit.held, tx: paid.hash, audit: drawnA },
   ];
@@ -358,7 +389,7 @@ async function main(): Promise<void> {
   }
 
   // ------------------------------------------------------------ outcome bonus
-  console.log("\n[demo 8/10] Clinician attests a treatment outcome");
+  console.log("\n[demo 8/11] Clinician attests a treatment outcome");
   const expectedBonus = fiatToToken(POLICY.bonusFiat, price);
   const kaderBeforeBonus = await balanceOf(kader);
   const bonus = await signAndSubmit(
@@ -397,7 +428,7 @@ async function main(): Promise<void> {
   );
 
   // ---------------------------------------------------- caregiver delegation
-  console.log("\n[demo 9/10] Caregiver delegation: a patient account authorizes through a caregiver's card");
+  console.log("\n[demo 9/11] Caregiver delegation: a patient account authorizes through a caregiver's card");
   const rpIdHash = createHash("sha256").update(rpId).digest();
   const auditorKeys = keypairFromEnv("AUDITOR_SECRET");
   const patientAccountSpec = contract.Spec.fromWasm(readFileSync(PATIENT_ACCOUNT_WASM_PATH));
@@ -425,15 +456,12 @@ async function main(): Promise<void> {
   console.log(`    unregistered card       ${stranger.contractId}  tx ${stranger.hash}`);
   const newDelegatedPatient = async () => {
     const account = await deployPatientAccount(server, admin, deployment.accountWasm.patientAccount, {
-      admin: admin.publicKey(),
+      admin: adminAccount.contractId,
       program: programId,
       caregivers: [caregiver.contractId],
     });
     const handle = randomBytes(32);
-    const enrolled = await signAndSubmit(
-      await adminProgram.enroll_account({ patient: handle, account: account.contractId }),
-      spec,
-    );
+    const enrolled = await atDesk("enroll_account", { patient: handle, account: account.contractId });
     return { handle, account: account.contractId, deployTx: account.hash, enrollTx: enrolled.hash };
   };
   const visitCall = (patient: { handle: Buffer; account: string }, visit: Visit): Omit<DelegatedCall, "caregiver" | "tap"> => ({
@@ -534,7 +562,7 @@ async function main(): Promise<void> {
   }
 
   // ------------------------------------------------- per-grant deposit addresses
-  console.log("\n[demo 10/10] Per-grant deposit addresses: the program's address with a grant ID (W...)");
+  console.log("\n[demo 10/11] Per-grant deposit addresses: the program's address with a grant ID (W...)");
   const donor = Keypair.random();
   await friendbot(server, donor.publicKey());
   await submitOperation(server, donor, Operation.changeTrust({ asset: new Asset(deployment.token.code, deployment.token.issuer) }), {
@@ -570,6 +598,85 @@ async function main(): Promise<void> {
     "each deposit carries its grant ID in the token's transfer event",
     grants.every((g) => totals.get(g.id) === g.amount) && totals.size === grants.length,
     grants.map((g) => `grant ${g.id}: ${formatTusd(totals.get(g.id) ?? 0n)}`).join(", "),
+  );
+
+  // ------------------------------------------- admin smart account, context rules
+  console.log("\n[demo 11/11] The program's admin: an OpenZeppelin smart account with context rules");
+  const desking = adminAccount.enrollmentDesk;
+  console.log(`    admin     ${adminAccount.contractId} (Smart Account Kit's build ${adminAccount.wasmHash.slice(0, 8)}…)`);
+  console.log(`    rule 0    default: the admin key ${adminAccount.holder}`);
+  console.log(`    rule ${desking.ruleId}    ${desking.name}: ${desking.signer}, ${desking.functions.join(", ")}, until ledger ${desking.validUntilLedger}`);
+  const programAdmin = (await relayProgram.config()).result.admin;
+  expectThat(
+    "the program's admin is the smart account, and every enrollment above was signed by the desk key",
+    programAdmin === adminAccount.contractId,
+    `config().admin ${programAdmin}`,
+  );
+  const allowlistSpec = contract.Spec.fromWasm(readFileSync(ALLOWLIST_WASM_PATH));
+  const smartAccountSpec = await accountSpec(server);
+  const newKader = Keypair.random().publicKey();
+  const deskFunctionError = await asAdmin([desk], desking.ruleId, "register_kader", { kader: newKader }).then(
+    () => undefined,
+    (err: unknown) => decodeWith(err, allowlistSpec),
+  );
+  expectThat(
+    "the desk key cannot register a kader: the function_allowlist policy refuses it",
+    deskFunctionError?.name === "FunctionNotAllowed",
+    errText(deskFunctionError),
+  );
+  const deskDefaultError = await asAdmin([desk], DEFAULT_RULE, "register_kader", { kader: newKader }).then(
+    () => undefined,
+    (err: unknown) => decodeWith(err, smartAccountSpec),
+  );
+  expectThat(
+    "the desk key cannot sign under the default rule: the account refuses it",
+    deskDefaultError?.code === 3002,
+    errText(deskDefaultError),
+  );
+  // A second key for a visiting team: added by the holder, used, then removed.
+  const team = ed25519Signer(Keypair.random());
+  const teamRule = await addAllowlistRule(
+    server,
+    relayer,
+    adminAccount.contractId,
+    [holder],
+    {
+      name: "Visiting team",
+      contract: programId,
+      functions: ["enroll"],
+      validUntil: (await server.getLatestLedger()).sequence + 17_280,
+      signers: [team],
+      policy: desking.policy.contractId,
+    },
+    (tx) => submit(server, tx),
+  );
+  console.log(`    rule ${teamRule.ruleId}    Visiting team: added by the admin key, enroll only, for a day  tx ${teamRule.tx}`);
+  const teamEnroll = await asAdmin([team], teamRule.ruleId, "enroll", enrollArgs(randomBytes(32), new SoftwareAuthenticator()));
+  console.log(`    enrolled under rule ${teamRule.ruleId}  tx ${teamEnroll.hash}`);
+  const removeRule = await submit(
+    server,
+    await callAsAccount(
+      server,
+      relayer,
+      {
+        contractId: adminAccount.contractId,
+        method: "remove_context_rule",
+        args: smartAccountSpec.funcArgsToScVals("remove_context_rule", { context_rule_id: teamRule.ruleId }),
+      },
+      adminAccount.contractId,
+      [holder],
+      [DEFAULT_RULE],
+    ),
+  );
+  console.log(`    rule ${teamRule.ruleId} removed by the admin key  tx ${removeRule.hash}`);
+  const removedRuleError = await asAdmin([team], teamRule.ruleId, "enroll", enrollArgs(randomBytes(32), new SoftwareAuthenticator())).then(
+    () => undefined,
+    (err: unknown) => decodeWith(err, smartAccountSpec),
+  );
+  expectThat(
+    "a rule the admin key removes stops working: its key enrolled before, and is refused after",
+    removedRuleError?.code === 3000,
+    `enrolled, then ${errText(removedRuleError)}`,
   );
 
   // ---------------------------------------------------- Reflector compatibility
@@ -698,6 +805,15 @@ async function main(): Promise<void> {
     ...(sponsored ? { sponsored } : {}),
     grants: grants.map((g, i) => ({ id: g.id.toString(), address: g.address, amount: g.amount.toString(), depositTx: depositTxs[i] ?? "" })),
     ...(reflector ? { reflector } : {}),
+    adminAccount: {
+      deskFunctionError: deskFunctionError?.name ?? "none",
+      deskDefaultRuleError: deskDefaultError?.name ?? "none",
+      teamRuleId: teamRule.ruleId,
+      teamRuleTx: teamRule.tx,
+      teamEnrollTx: teamEnroll.hash,
+      removeRuleTx: removeRule.hash,
+      removedRuleError: removedRuleError?.name ?? "none",
+    },
   };
   writeDeployment({ ...deployment, demo });
 
