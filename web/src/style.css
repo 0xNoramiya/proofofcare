@@ -67,32 +67,12 @@ a {
   font-size: 0.82em;
 }
 
-.banner {
-  background: var(--ink);
-  color: #f7e7b6;
-  padding: 0.55rem 1rem;
-  padding-top: max(0.55rem, env(safe-area-inset-top));
-  font-size: 0.86rem;
-  line-height: 1.35;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.1rem 0.5rem;
-  border-bottom: 3px solid var(--gold);
-}
-
-.banner strong {
-  color: var(--gold);
-}
-
-.banner [lang="id"] {
-  color: #c9bf9f;
-}
-
 .masthead {
   width: 100%;
   max-width: 34rem;
   margin: 0 auto;
   padding: 1.1rem 1rem 0;
+  padding-top: max(1.1rem, env(safe-area-inset-top));
 }
 
 .brand {

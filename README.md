@@ -2,8 +2,6 @@
 
 **No tap, no pay.** A community health worker (kader) is paid from a donor-funded Stellar contract only when the patient taps their own FIDO2 NFC card, or touches a USB security key, and its WebAuthn signature is verified on-chain.
 
-> Testnet only. Nothing here touches mainnet or real money. Never enroll a real patient.
-
 ## The problem, and who it is for
 
 Results-based health programs pay for reported activity, and reports are hard to check.
@@ -123,12 +121,12 @@ Canonical run of `make demo` from a clean clone, 2026-12-21, followed by `make e
 | Enroll software card | [`c07d55c4…26bd247c`](https://stellar.expert/explorer/testnet/tx/c07d55c46eebfd91f449905c03445f2d16e833703f18e2b70e83935926bd247c) |
 | **Paid visit** (kader 0 to 3 TUSD) | [`f45dad34…eb927419`](https://stellar.expert/explorer/testnet/tx/f45dad348e5152fdd9d93b5b1a974cc49b07f3e323e8cb07231f0fd0eb927419) |
 | **Replay, rejected on-chain** (`NonceUsed`, failed tx) | [`bcf94b30…82279d10`](https://stellar.expert/explorer/testnet/tx/bcf94b303e4f01c066526a5a64903f2792eb7c457d33975ccdc0d7c582279d10) |
-| Web app, virtual NFC card: enroll | [`999a7bb5…89fbbb0f`](https://stellar.expert/explorer/testnet/tx/999a7bb580eaaab35ca18546fc3fa9313bed31374a9bb3945963ffe189fbbb0f) |
-| Web app, virtual NFC card: paid visit (kader 6 to 9 TUSD) | [`e320ad5b…7c556cac`](https://stellar.expert/explorer/testnet/tx/e320ad5b23205042ebdb7fcbd29e28d240b50daecf491164efbb3ed87c556cac) |
-| Web app, virtual NFC card: replay rejected on-chain | [`aa691cf5…d55ead1c`](https://stellar.expert/explorer/testnet/tx/aa691cf52f15da597ac7abf0c151caf0be406a6903bac727f2c899ddd55ead1c) |
-| Web app, virtual USB key: enroll | [`dc14b847…9eb5704b`](https://stellar.expert/explorer/testnet/tx/dc14b8476f71fe27e089776e2f1fae0db378183c251e0f25c5bfde929eb5704b) |
-| Web app, virtual USB key: paid visit (kader 9 to 12 TUSD) | [`6dcb05ec…5a0a63ef`](https://stellar.expert/explorer/testnet/tx/6dcb05ec203d2da8c54520aa5a67422be616214614b72a7f3da069725a0a63ef) |
-| Web app, virtual USB key: replay rejected on-chain | [`ed5ca0fb…3904a108`](https://stellar.expert/explorer/testnet/tx/ed5ca0fb2855ad4db30138f78e05ce1a83318fd54e9603aaebd9be493904a108) |
+| Web app, virtual NFC card: enroll | [`5e145abe…4dc200f3`](https://stellar.expert/explorer/testnet/tx/5e145abe3f7eaf7d1f531abb24053c1d024ade4c0a33157c29becbfa4dc200f3) |
+| Web app, virtual NFC card: paid visit (kader 15 to 18 TUSD) | [`05be6f35…14ecebb4`](https://stellar.expert/explorer/testnet/tx/05be6f35976998419c3b06faaab6693f2b09f10f3433ee29c5f1d08714ecebb4) |
+| Web app, virtual NFC card: replay rejected on-chain | [`10394cde…ffcdc763`](https://stellar.expert/explorer/testnet/tx/10394cdedd69e2b4c318a19fce4f7a311b3857181c46d4b7bb060fa4ffcdc763) |
+| Web app, virtual USB key: enroll | [`33155a2b…b06148b7`](https://stellar.expert/explorer/testnet/tx/33155a2be3f496f5bed0472938edd6ac58fc43304d58325d24ae07a6b06148b7) |
+| Web app, virtual USB key: paid visit (kader 18 to 21 TUSD) | [`3661830b…9701b808`](https://stellar.expert/explorer/testnet/tx/3661830b7f60e377ab71ab0d2a2d138b8c3dfd396a5b983320ad8c159701b808) |
+| Web app, virtual USB key: replay rejected on-chain | [`b50a6170…a4a4178a`](https://stellar.expert/explorer/testnet/tx/b50a6170660be7c403a819571854d44b28326c6e3f2a79bb5e0ce221a4a4178a) |
 
 The paid visit was charged 1,629,919 stroops (0.163 XLM) in network fees, including rent for the new nonce entry. The rejected replay was charged 11,098 stroops.
 

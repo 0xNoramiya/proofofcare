@@ -4,8 +4,6 @@ These checklists record a physical security key signing a visit that pays a kade
 
 The product targets FIDO2 NFC cards tapped on a kader's Android phone. No NFC card has been tested on hardware. The key available for these runs is a YubiKey with USB-C and no NFC, so the runs below use USB. The contract does not see the transport, only the signed bytes.
 
-Never enroll a real patient. The app assigns fictional labels.
-
 | Run | Status |
 |-----|--------|
 | [1. Dry run with virtual authenticators](#1-dry-run-with-virtual-authenticators) | Automated (`make e2e`) |
@@ -62,7 +60,7 @@ adb reverse tcp:8787 tcp:8787           # phone's localhost:8787 now reaches the
 ### Enroll, visit, replay
 
 1. Plug the YubiKey into the phone's USB-C port.
-2. In Chrome on the phone, open **http://localhost:8787**. You should see the testnet banner and the program contract in the footer.
+2. In Chrome on the phone, open **http://localhost:8787**. You should see the program contract in the footer.
 3. Follow steps 3 to 5 of run 2. When Android shows the security key sheet, choose the USB security key option if it asks, then touch the key.
 
 ## 4. Record the result
