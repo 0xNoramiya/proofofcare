@@ -51,6 +51,8 @@ sequenceDiagram
 |---|---|
 | ![Visit](docs/screenshots/visit.png) | ![Paid, then replay rejected](docs/screenshots/replay.png) |
 
+Screenshots from `make e2e`: the real web app on a Pixel 7 viewport, with Chrome's virtual authenticator as the card, against the canonical deployment below. The kader balance starts at 3 TUSD because `make demo` paid the first visit.
+
 ## What is real, simulated, or designed
 
 | Part | Status |
@@ -106,7 +108,7 @@ Open `http://localhost:8787` in Chrome on the Android phone, enroll a card, then
 
 ## Deployment on testnet
 
-Canonical run of `make demo` from a clean clone, 2026-12-21. All hashes were re-checked with the RPC `getTransaction` method. The same values are in [deployments/testnet.json](deployments/testnet.json) until a new `make setup` or `make demo` overwrites that file. Testnet resets may remove these entries. Rerun `make demo` to reproduce.
+Canonical run of `make demo` from a clean clone, 2026-12-21, followed by `make e2e` on the same deployment. All hashes were re-checked with the RPC `getTransaction` method. The `make demo` values are in [deployments/testnet.json](deployments/testnet.json) until a new `make setup` or `make demo` overwrites that file. Testnet resets may remove these entries. Rerun `make demo` to reproduce.
 
 | Item | Value |
 |------|-------|
@@ -120,6 +122,9 @@ Canonical run of `make demo` from a clean clone, 2026-12-21. All hashes were re-
 | Enroll software card | [`c07d55c4…26bd247c`](https://stellar.expert/explorer/testnet/tx/c07d55c46eebfd91f449905c03445f2d16e833703f18e2b70e83935926bd247c) |
 | **Paid visit** (kader 0 to 3 TUSD) | [`f45dad34…eb927419`](https://stellar.expert/explorer/testnet/tx/f45dad348e5152fdd9d93b5b1a974cc49b07f3e323e8cb07231f0fd0eb927419) |
 | **Replay, rejected on-chain** (`NonceUsed`, failed tx) | [`bcf94b30…82279d10`](https://stellar.expert/explorer/testnet/tx/bcf94b303e4f01c066526a5a64903f2792eb7c457d33975ccdc0d7c582279d10) |
+| Web app, enroll (virtual authenticator) | [`f02187b1…b7ae1662`](https://stellar.expert/explorer/testnet/tx/f02187b1c6e4958d36b05b74e82345234483ed0209b8f8e02e4df7bcb7ae1662) |
+| Web app, paid visit (kader 3 to 6 TUSD) | [`039b9472…490ff0c0`](https://stellar.expert/explorer/testnet/tx/039b947212a26a99e64df0fffbd7b1afc05dc1637375773266ef46d0490ff0c0) |
+| Web app, replay rejected on-chain | [`930acba3…bec173ea`](https://stellar.expert/explorer/testnet/tx/930acba32a1fc102f348914f657ce62bd1c8c45fa498da0da6c80292bec173ea) |
 
 The paid visit was charged 1,629,919 stroops (0.163 XLM) in network fees, including rent for the new nonce entry. The rejected replay was charged 11,098 stroops.
 
