@@ -1,5 +1,14 @@
 import "./style.css";
-import { ApiError, api, type AppConfig, type PaidVisit, type Patient } from "./api.ts";
+import {
+  ApiError,
+  api,
+  type AppConfig,
+  type OutcomeRow,
+  type PaidVisit,
+  type Patient,
+  type PayoutRow,
+  type TxResult,
+} from "./api.ts";
 import { createCardCredential, signWithCard, webauthnAvailable } from "./card.ts";
 
 // ------------------------------------------------------------------ helpers
@@ -33,6 +42,10 @@ function txLink(url: string, hash: string): HTMLAnchorElement {
   return h("a", { href: url, target: "_blank", rel: "noopener", class: "mono" }, short(hash, 10, 8));
 }
 
+function clock(unixSeconds: number): string {
+  return new Date(unixSeconds * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
 function describeError(err: unknown): { title: string; detail: string } {
   if (err instanceof ApiError) {
     const code = err.code === undefined ? "" : ` (#${err.code})`;
@@ -55,11 +68,23 @@ function errorBox(err: unknown): HTMLElement {
   return h("div", { class: "alert", role: "alert" }, h("strong", {}, title), h("p", {}, detail));
 }
 
+function successBox(title: string, result: TxResult, extra?: string): HTMLElement {
+  return h(
+    "div",
+    { class: "success", role: "status" },
+    h("strong", {}, title),
+    extra ? h("p", {}, extra) : null,
+    h("p", {}, "Transaction: ", txLink(result.explorerUrl, result.txHash)),
+  );
+}
+
 // -------------------------------------------------------------------- state
 
 const app = document.getElementById("app")!;
 let config: AppConfig | undefined;
 let lastPaid: PaidVisit | undefined;
+/** Per-page timer (countdowns); cleared on every route change. */
+let ticker: number | undefined;
 
 function setTab(tab: string): void {
   for (const link of document.querySelectorAll<HTMLAnchorElement>(".tabs a")) {
@@ -230,17 +255,29 @@ function renderResult(): void {
       "section",
       { class: "paid" },
       h("p", { class: "paid-kicker" }, "Visit recorded ", id("Kunjungan tercatat")),
-      h("h2", { class: "paid-amount" }, `Paid ${paid.amountDisplay}`),
+      h("h2", { class: "paid-amount" }, `Paid ${paid.upfrontDisplay}`),
       h(
         "p",
         { class: "paid-to" },
-        `to kader `,
+        `now to kader `,
         h("span", { class: "mono" }, short(paid.kader)),
         ` for ${paid.patientLabel}`,
       ),
       h(
         "dl",
         { class: "facts" },
+        h("dt", {}, "Tariff ", id("Tarif")),
+        h("dd", {}, `${paid.tariffDisplay} = ${paid.totalDisplay}`),
+        h("dt", {}, "Held ", id("Ditahan")),
+        h("dd", {}, `${paid.heldDisplay} until ${clock(paid.due)}`),
+        h("dt", {}, "Audit ", id("Audit")),
+        h(
+          "dd",
+          { "data-audit": paid.audit ? "drawn" : "not-drawn" },
+          paid.audit
+            ? "Drawn. An auditor must see this card tapped again before then."
+            : "Not drawn. Anyone can release the held share after then.",
+        ),
         h("dt", {}, "Kader balance ", id("Saldo kader")),
         h("dd", { class: "num" }, `${paid.kaderBalanceBeforeDisplay} → ${paid.kaderBalanceAfterDisplay}`),
         h("dt", {}, "Transaction ", id("Transaksi")),
@@ -248,9 +285,244 @@ function renderResult(): void {
       ),
       replay,
       replayOut,
+      h("a", { href: "#/payouts", class: "button ghost" }, "Payouts and audits ", id("Pembayaran dan audit")),
       h("a", { href: "#/visit", class: "button ghost" }, "New visit ", id("Kunjungan baru")),
     ),
   );
+}
+
+// ------------------------------------------------------------------ payouts
+
+const STATUS_TEXT: Record<string, [string, string]> = {
+  audit: ["Audit pending", "Menunggu audit"],
+  held: ["Held", "Ditahan"],
+  Released: ["Released", "Dicairkan"],
+  Failed: ["Returned to program", "Kembali ke program"],
+  Unknown: ["Unknown", "Tidak diketahui"],
+};
+
+/**
+ * Settlement needs the ledger's time to pass `due`, and ledger time trails the
+ * wall clock by up to one ledger, so the console waits this much longer.
+ */
+const LEDGER_LAG_S = 10;
+
+function payoutKey(p: PayoutRow): string {
+  if (p.status === "Open") return p.audit ? "audit" : "held";
+  return p.status;
+}
+
+async function renderPayouts(): Promise<void> {
+  setTab("payouts");
+  const status = h("div", { class: "status", "aria-live": "polite" });
+  const list = h("ul", { class: "payouts" });
+  const lede = config
+    ? `Each visit pays ${config.upfrontPercent}% at once and holds the rest for ${config.auditWindow} s. ` +
+      `${config.auditPercent}% of visits are drawn for audit: their held share is released only after an ` +
+      `auditor sees the patient tap the same card again. Anyone can settle a payout once its window ends.`
+    : "";
+  show(
+    h(
+      "section",
+      { class: "panel" },
+      h("h2", {}, "Payouts and audits ", id("Pembayaran dan audit")),
+      h("p", { class: "lede" }, lede),
+      status,
+      list,
+    ),
+  );
+
+  let rows: PayoutRow[] = [];
+  let skew = 0;
+  const updaters: Array<() => void> = [];
+
+  const act = async (button: HTMLButtonElement, out: HTMLElement, run: () => Promise<HTMLElement>) => {
+    button.disabled = true;
+    button.dataset.busy = "1";
+    out.replaceChildren(h("p", { class: "muted" }, "Working…"));
+    try {
+      out.replaceChildren(await run());
+      window.setTimeout(() => void refresh(), 4000);
+    } catch (err) {
+      out.replaceChildren(errorBox(err));
+      button.disabled = false;
+      delete button.dataset.busy;
+    }
+  };
+
+  const item = (p: PayoutRow): HTMLElement => {
+    const [en, idText] = STATUS_TEXT[payoutKey(p)] ?? STATUS_TEXT.Unknown!;
+    const when = h("p", { class: "payout-when muted" });
+    const out = h("div", { class: "payout-out", "aria-live": "polite" });
+    const actions = h("div", { class: "payout-actions" });
+    const li = h(
+      "li",
+      { class: "payout", "data-status": payoutKey(p), "data-nonce": p.nonce },
+      h(
+        "div",
+        { class: "payout-head" },
+        h("span", { class: "choice-label" }, p.label),
+        h("span", { class: "chip" }, en, " ", id(idText)),
+      ),
+      h("p", { class: "num payout-amounts" }, `${p.upfrontDisplay} paid, ${p.heldDisplay} held`),
+      when,
+      actions,
+      out,
+    );
+    if (p.status !== "Open") {
+      when.replaceChildren("Visit ", txLink(`${config?.explorer}/tx/${p.txHash}`, p.txHash));
+      return li;
+    }
+
+    const settle = h("button", { class: "ghost compact", type: "button" }, "Settle ", id("Selesaikan"));
+    settle.addEventListener("click", () =>
+      act(settle, out, async () => {
+        const r = await api.settle(p.nonce);
+        const released = r.status === "Released";
+        return successBox(
+          released ? `Released ${p.heldDisplay} to the kader` : `Audit expired: ${p.heldDisplay} returned to the program`,
+          r,
+        );
+      }),
+    );
+    if (p.audit) {
+      const tap = h(
+        "button",
+        { class: "primary compact", type: "button" },
+        "Patient taps for the auditor ",
+        id("Pasien menempelkan kartu untuk auditor"),
+      );
+      const fail = h("button", { class: "secondary compact", type: "button" }, "Fail audit ", id("Audit gagal"));
+      tap.addEventListener("click", () =>
+        act(tap, out, async () => {
+          const challenge = await api.auditChallenge(p.nonce);
+          const assertion = await signWithCard({
+            rpId: challenge.rpId,
+            challenge: challenge.challenge,
+            credentialId: challenge.credentialId,
+          });
+          const r = await api.passAudit({ nonce: p.nonce, ...assertion });
+          return successBox(`Audit passed: released ${r.amountDisplay}`, r, `Kader balance ${r.kaderBalanceBeforeDisplay} → ${r.kaderBalanceAfterDisplay}`);
+        }),
+      );
+      fail.addEventListener("click", () =>
+        act(fail, out, async () => successBox(`Audit failed: ${p.heldDisplay} returned to the program`, await api.failAudit(p.nonce))),
+      );
+      actions.append(tap, fail, settle);
+      updaters.push(() => {
+        const now = Date.now() / 1000 + skew;
+        const open = now <= p.due;
+        tap.hidden = fail.hidden = !open;
+        settle.hidden = now <= p.due + LEDGER_LAG_S;
+        when.textContent = open
+          ? `Audit window closes at ${clock(p.due)}`
+          : "Audit window closed. Settling returns the held share to the program.";
+      });
+    } else {
+      actions.append(settle);
+      updaters.push(() => {
+        const left = Math.ceil(p.due + LEDGER_LAG_S - (Date.now() / 1000 + skew));
+        settle.disabled = left > 0 || settle.dataset.busy === "1";
+        when.textContent =
+          left > 0 ? `Releasable at ${clock(p.due + LEDGER_LAG_S)} (in ${left} s)` : "Window ended. Anyone can settle.";
+      });
+    }
+    return li;
+  };
+
+  async function refresh(): Promise<void> {
+    const res = await api.payouts();
+    skew = res.now - Date.now() / 1000;
+    rows = res.payouts;
+    updaters.length = 0;
+    list.replaceChildren(...rows.map(item));
+    if (rows.length === 0) list.append(h("li", { class: "empty" }, "No paid visits yet."));
+    for (const update of updaters) update();
+  }
+
+  try {
+    await refresh();
+  } catch (err) {
+    status.replaceChildren(errorBox(err));
+  }
+  ticker = window.setInterval(() => {
+    for (const update of updaters) update();
+  }, 1000);
+}
+
+// ----------------------------------------------------------------- outcomes
+
+const OUTCOMES: Array<[number, string, string]> = [
+  [1, "Cured", "Sembuh"],
+  [2, "Treatment completed", "Pengobatan lengkap"],
+];
+
+async function renderOutcomes(): Promise<void> {
+  setTab("outcomes");
+  const status = h("div", { class: "status", "aria-live": "polite" });
+  const list = h("ul", { class: "payouts" });
+  show(
+    h(
+      "section",
+      { class: "panel" },
+      h("h2", {}, "Treatment outcomes ", id("Hasil pengobatan")),
+      h(
+        "p",
+        { class: "lede" },
+        `A clinician attests that a patient was cured or completed treatment. The kader who made paid visits ` +
+          `gets a one-time bonus of ${config?.bonusDisplay ?? "the program's bonus"}, converted at today's rate.`,
+      ),
+      status,
+      list,
+    ),
+  );
+
+  const item = (row: OutcomeRow): HTMLElement => {
+    const out = h("div", { class: "payout-out", "aria-live": "polite" });
+    const attested = OUTCOMES.find(([code]) => code === row.outcome);
+    const li = h(
+      "li",
+      { class: "payout", "data-handle": row.handle },
+      h(
+        "div",
+        { class: "payout-head" },
+        h("span", { class: "choice-label" }, row.label),
+        attested ? h("span", { class: "chip" }, attested[1], " ", id(attested[2])) : null,
+      ),
+      h("p", { class: "muted" }, `${row.visits} paid visit${row.visits === 1 ? "" : "s"} by this kader`),
+      out,
+    );
+    if (attested) return li;
+    const actions = h("div", { class: "payout-actions" });
+    for (const [code, en, idText] of OUTCOMES) {
+      const button = h("button", { class: "ghost compact", type: "button", disabled: row.visits === 0 }, en, " ", id(idText));
+      button.addEventListener("click", async () => {
+        for (const b of actions.querySelectorAll("button")) b.disabled = true;
+        out.replaceChildren(h("p", { class: "muted" }, "Clinician is signing the attestation on Stellar…"));
+        try {
+          const r = await api.attest(row.handle, code);
+          actions.remove();
+          out.replaceChildren(
+            successBox(`Bonus paid: ${r.amountDisplay}`, r, `Kader balance ${r.kaderBalanceBeforeDisplay} → ${r.kaderBalanceAfterDisplay}`),
+          );
+        } catch (err) {
+          out.replaceChildren(errorBox(err));
+          for (const b of actions.querySelectorAll("button")) b.disabled = row.visits === 0;
+        }
+      });
+      actions.append(button);
+    }
+    li.insertBefore(actions, out);
+    return li;
+  };
+
+  try {
+    const rows = await api.outcomes();
+    list.replaceChildren(...rows.map(item));
+    if (rows.length === 0) list.append(h("li", { class: "empty" }, "No cards enrolled yet."));
+  } catch (err) {
+    status.replaceChildren(errorBox(err));
+  }
 }
 
 // ------------------------------------------------------------------- enroll
@@ -324,16 +596,20 @@ async function renderEnroll(): Promise<void> {
 
 function renderFooter(cfg: AppConfig): void {
   const footer = document.getElementById("footer")!;
+  const link = (path: string, value: string) =>
+    h("a", { href: `${cfg.explorer}/${path}/${value}`, target: "_blank", rel: "noopener", class: "mono" }, short(value, 8, 6));
   footer.replaceChildren(
     h(
       "dl",
       {},
       h("dt", {}, "Program contract"),
-      h("dd", {}, h("a", { href: `${cfg.explorer}/contract/${cfg.contractId}`, target: "_blank", rel: "noopener", class: "mono" }, short(cfg.contractId, 8, 6))),
+      h("dd", {}, link("contract", cfg.contractId)),
+      h("dt", {}, "Rupiah oracle"),
+      h("dd", {}, link("contract", cfg.oracleId)),
       h("dt", {}, "Kader"),
-      h("dd", {}, h("a", { href: `${cfg.explorer}/account/${cfg.kader}`, target: "_blank", rel: "noopener", class: "mono" }, short(cfg.kader, 8, 6))),
+      h("dd", {}, link("account", cfg.kader)),
       h("dt", {}, "Tariff"),
-      h("dd", {}, `${cfg.tariffDisplay} per visit`),
+      h("dd", {}, `${cfg.tariffDisplay} per visit (${cfg.quoteDisplay} today)`),
       h("dt", {}, "RP ID"),
       h("dd", { class: "mono" }, cfg.rpId),
     ),
@@ -341,9 +617,13 @@ function renderFooter(cfg: AppConfig): void {
 }
 
 async function route(): Promise<void> {
+  window.clearInterval(ticker);
+  ticker = undefined;
   const page = location.hash.replace(/^#\/?/, "") || "visit";
   if (page === "enroll") await renderEnroll();
   else if (page === "result") renderResult();
+  else if (page === "payouts") await renderPayouts();
+  else if (page === "outcomes") await renderOutcomes();
   else await renderVisit();
   app.focus({ preventScroll: true });
 }

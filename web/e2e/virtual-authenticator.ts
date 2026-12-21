@@ -1,6 +1,7 @@
 // Browser test of the web flow with Chrome's virtual authenticator. Drives the
 // real UI against the running console server (`make dev`) on Stellar testnet,
-// once per transport:
+// once per transport: enroll, paid visit, replay, the held share (audit tap or
+// settlement after the window) and an outcome bonus.
 //
 //   nfc  an NFC card tapped on Android: U2F protocol, NFC transport, phone viewport
 //   usb  a USB security key such as a YubiKey: CTAP2 over USB, desktop viewport
@@ -92,6 +93,47 @@ async function runFlow(browser: Browser, transport: Transport, screenshots: bool
   const failedTx = await page.locator(".rejected a").getAttribute("href").catch(() => null);
   check(transport, "failed replay transaction on-chain", Boolean(failedTx?.includes("/tx/")), failedTx ?? "");
   await shot("replay");
+
+  // The held share: audited visits need a second tap for the auditor; the
+  // rest can be settled by anyone once the audit window ends.
+  const drawn = (await page.locator(".facts dd[data-audit]").getAttribute("data-audit")) === "drawn";
+  await page.getByRole("link", { name: /Payouts and audits/ }).click();
+  const row = page.locator(".payout").first();
+  await row.waitFor({ timeout: 30_000 });
+  check(transport, "payout listed for this patient", (await row.locator(".choice-label").textContent()) === label, label);
+  if (drawn) {
+    check(transport, "visit drawn for audit", (await row.getAttribute("data-status")) === "audit");
+    await shot("audit");
+    await row.getByRole("button", { name: /Patient taps for the auditor/ }).click();
+    const passed = row.getByText(/^Audit passed: released /);
+    await passed.waitFor({ timeout: 90_000 });
+    check(transport, "possession check releases the held share", true, (await passed.textContent()) ?? "");
+  } else {
+    check(transport, "visit not drawn: held until the window ends", (await row.getAttribute("data-status")) === "held");
+    await shot("audit");
+    const settle = row.getByRole("button", { name: /Settle/ });
+    check(transport, "settle disabled during the window", await settle.isDisabled());
+    await settle.waitFor({ state: "visible" });
+    await page.waitForFunction(
+      (el) => !(el as HTMLButtonElement).disabled,
+      await settle.elementHandle(),
+      { timeout: 200_000 },
+    );
+    await settle.click();
+    const released = row.getByText(/^Released .* to the kader/);
+    await released.waitFor({ timeout: 90_000 });
+    check(transport, "anyone settles the held share after the window", true, (await released.textContent()) ?? "");
+  }
+  await shot("payouts");
+
+  // A clinician attests the outcome: one-time bonus to the kader.
+  await page.getByRole("link", { name: /^Outcomes/ }).click();
+  const patientRow = page.locator(".payout", { has: page.locator(".choice-label", { hasText: new RegExp(`^${label}$`) }) });
+  await patientRow.getByRole("button", { name: /^Cured/ }).click();
+  const bonus = patientRow.getByText(/^Bonus paid: /);
+  await bonus.waitFor({ timeout: 90_000 });
+  check(transport, "clinician attestation pays the bonus", true, (await bonus.textContent()) ?? "");
+  await shot("outcome");
 
   const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
   console.log(`  [${transport}] authenticator holds ${credentials.length} credential(s), signCount ${credentials[0]?.signCount}`);

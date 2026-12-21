@@ -114,7 +114,7 @@ a {
 
 .tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(4, 1fr);
   gap: 0.4rem;
   margin-top: 1rem;
   padding: 0.3rem;
@@ -132,10 +132,16 @@ a {
   text-decoration: none;
   color: var(--ink-soft);
   font-weight: 600;
-  font-size: 0.95rem;
+  font-size: 0.88rem;
   line-height: 1.15;
   text-align: center;
-  padding: 0.35rem;
+  padding: 0.35rem 0.2rem;
+}
+
+.tabs a span {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--muted);
 }
 
 .tabs a[aria-current="page"] {
@@ -549,6 +555,81 @@ button:disabled {
 
 .paid .replay-out .muted {
   color: #e2f1e9;
+}
+
+.payouts {
+  list-style: none;
+  margin: 1rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.payout {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 0.85rem 1rem;
+  background: #fff;
+}
+
+.payout[data-status="audit"] {
+  border-left: 5px solid var(--gold);
+}
+
+.payout[data-status="Released"] {
+  border-left: 5px solid var(--green);
+}
+
+.payout[data-status="Failed"] {
+  border-left: 5px solid var(--red);
+}
+
+.payout-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.payout p {
+  margin: 0.35rem 0 0;
+}
+
+.chip {
+  font-size: 0.82rem;
+  font-weight: 650;
+  padding: 0.15rem 0.6rem;
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink-soft);
+}
+
+.chip .id {
+  font-weight: 500;
+}
+
+.payout-actions {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+}
+
+.payout-actions button {
+  margin-top: 0;
+}
+
+.payout-actions button[hidden] {
+  display: none;
+}
+
+.compact {
+  min-height: 2.9rem;
+  font-size: 0.98rem;
+}
+
+.payout-out:not(:empty) {
+  margin-top: 0.6rem;
 }
 
 .footer {
