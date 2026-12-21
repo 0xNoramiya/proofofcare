@@ -6,7 +6,11 @@
 // the daily beacon and the rupiah price by the operator, audits by the auditor
 // and outcomes by the clinician. In a real program each role is a different
 // person with their own key; this console holds them all for the demo.
-import { randomBytes } from "node:crypto";
+//
+// A patient enrolled through a caregiver is a `patient_account` contract. Its
+// visits and audits go through record_visit_for and pass_audit_for, which the
+// account authorizes by delegating to the caregiver's card (CAP-71).
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { serve } from "@hono/node-server";
@@ -21,6 +25,9 @@ import {
   readDeployment,
   settings,
 } from "./config.ts";
+import { beginDelegated, deployCardAccount, deployPatientAccount, type PendingDelegatedCall } from "./delegation.ts";
+import { grantAddress, grantDeposits, totalsByGrant, type GrantDeposit } from "./grants.ts";
+import { ozRelayerFromFile, submitSponsored } from "./ozrelayer.ts";
 import { ensureBeacon, refreshRateIfOlder } from "./operator.ts";
 import {
   OUTCOME_CURED,
@@ -39,14 +46,18 @@ import {
   fiatAsset,
   oracleClient,
   resendWithoutSimulation,
+  rpcServer,
   signAndSubmit,
+  submit,
   tokenClient,
   visitDrawnForAudit,
   type CareProgram,
   type DecodedError,
+  type PaidVisit,
   type PayoutStatusName,
   type Visit,
 } from "./stellar.ts";
+import { contract, type Transaction } from "@stellar/stellar-sdk";
 import {
   base64urlDecode,
   base64urlEncode,
@@ -67,6 +78,10 @@ const programId = deployment.careProgram.contractId;
 const { kader, auditor, clinician } = deployment.accounts;
 const policy = deployment.careProgram.policy;
 
+if (!deployment.accountWasm) {
+  throw new Error("deployments/testnet.json predates caregiver accounts. Run `make setup`.");
+}
+const accountWasm = deployment.accountWasm;
 if (deployment.rpId !== config.rpId) {
   console.warn(
     `warning: the contract was deployed for RP_ID "${deployment.rpId}" but the server runs with ` +
@@ -74,10 +89,19 @@ if (deployment.rpId !== config.rpId) {
   );
 }
 
-const adminProgram = await careProgramClient(programId, keypairFromEnv("ADMIN_SECRET"));
+const admin = keypairFromEnv("ADMIN_SECRET");
+const auditorKeys = keypairFromEnv("AUDITOR_SECRET");
+const stellarRpc = rpcServer();
+// With `make relayer`, an OpenZeppelin Relayer pays the fees of the calls the
+// relayer account submits (visits, audits through a caregiver, settlements):
+// the relayer account signs and the OZ Relayer wraps each one in a fee bump.
+const feeSponsor = ozRelayerFromFile();
+const send = feeSponsor ? (tx: Transaction) => submitSponsored(stellarRpc, feeSponsor, tx) : (tx: Transaction) => submit(stellarRpc, tx);
+if (feeSponsor) console.log(`fees paid by the OpenZeppelin Relayer at ${feeSponsor.url} (account ${feeSponsor.account})`);
+const adminProgram = await careProgramClient(programId, admin);
 const relayProgram = await careProgramClient(programId, relayer);
 const operatorProgram = await careProgramClient(programId, keypairFromEnv("OPERATOR_SECRET"));
-const auditorProgram = await careProgramClient(programId, keypairFromEnv("AUDITOR_SECRET"));
+const auditorProgram = await careProgramClient(programId, auditorKeys);
 const clinicianProgram = await careProgramClient(programId, keypairFromEnv("CLINICIAN_SECRET"));
 const operatorOracle = await oracleClient(deployment.fxOracle.contractId, keypairFromEnv("OPERATOR_SECRET"));
 const spec = relayProgram.spec;
@@ -88,9 +112,15 @@ const token = await tokenClient(deployment.token.contractId);
 interface PatientEntry {
   handle: string;
   label: string;
+  /** The card that taps for this patient: their own, or their caregiver's. */
   credentialId: string;
   enrollTx: string;
   enrolledAt: string;
+  /** Set for a patient enrolled through a caregiver: the patient's account and the caregiver card's account. */
+  account?: string;
+  accountTx?: string;
+  caregiverAccount?: string;
+  caregiverTx?: string;
 }
 
 /** A paid visit, kept so the console can list its held share. Status is read from the chain. */
@@ -172,7 +202,12 @@ interface Pending<T> {
 const PENDING_TTL_MS = 10 * 60 * 1000;
 const PENDING_MAX = 100;
 const pendingVisits = new Map<string, Pending<Visit>>();
-let lastPaid: { args: RecordVisitArgs; tx: Awaited<ReturnType<CareProgram["record_visit"]>> } | undefined;
+/** Delegated calls waiting for the caregiver's tap, keyed by `visit:` or `audit:` and the visit nonce. */
+const pendingDelegated = new Map<string, Pending<PendingDelegatedCall>>();
+let lastPaid:
+  | { kind: "card"; args: RecordVisitArgs; tx: Awaited<ReturnType<CareProgram["record_visit"]>> }
+  | { kind: "delegated"; tx: Transaction }
+  | undefined;
 
 function prune<T>(pending: Map<string, Pending<T>>): void {
   const now = Date.now();
@@ -210,6 +245,7 @@ const ERROR_TEXT: Record<string, string> = {
   PriceOutOfBounds: "At the oracle's price this payment would exceed the program's cap. Check the posted rate.",
   InvalidOutcome: "Unknown outcome code.",
   InvalidSignature: "The signature does not verify against the enrolled card.",
+  AuthorizationFailed: "The patient's account did not authorize this call (not a registered caregiver's card).",
   OriginMismatch: "The assertion was made on a different origin than this server.",
 };
 
@@ -303,6 +339,32 @@ function assertionArgs(body: Record<string, unknown>) {
   };
 }
 
+/** The assertion in the form `card_account` takes. */
+function cardSignature(body: Record<string, unknown>) {
+  const args = assertionArgs(body);
+  return { authenticatorData: args.auth_data, clientDataJSON: args.client_data_json, signature: args.sig };
+}
+
+function delegatedFor(patient: PatientEntry) {
+  return patient.account && patient.caregiverAccount
+    ? { account: patient.account, caregiver: patient.caregiverAccount }
+    : undefined;
+}
+
+/**
+ * Decodes a failed call. Delegated calls are decoded here against the program's
+ * errors; a refusal inside an account's `__check_auth` reads as
+ * AuthorizationFailed unless it is one of the WebAuthn checks (codes 4 to 7,
+ * the same in `card_account` and `care_program`).
+ */
+function decodeTxError(err: TxError): DecodedError {
+  if (!err.decoded?.name.startsWith("ContractError")) return decodeError(err, spec);
+  const detail = err.decoded.detail;
+  const decoded = decodeError(detail, spec);
+  const webauthn = decoded.code !== undefined && decoded.code >= 4 && decoded.code <= 7;
+  return detail.includes("Error(Auth, InvalidAction)") && !webauthn ? { name: "AuthorizationFailed", detail } : decoded;
+}
+
 function visitEntry(nonce: string): VisitEntry {
   const entry = loadVisits().find((v) => v.nonce === nonce);
   if (!entry) throw new BadRequest("unknown visit");
@@ -317,7 +379,7 @@ app.onError((err, c) => {
   if (err instanceof BadRequest) return c.json({ error: { name: "BadRequest", message: err.message } }, 400);
   if (err instanceof TxError) {
     console.error(`tx error: ${err.message}${err.hash ? ` (${err.hash})` : ""}`);
-    return c.json(errorBody(decodeError(err, spec), err.hash ? { txHash: err.hash } : {}), 422);
+    return c.json(errorBody(decodeTxError(err), err.hash ? { txHash: err.hash } : {}), 422);
   }
   console.error(err);
   return c.json({ error: { name: "Internal", message: err.message } }, 500);
@@ -347,6 +409,7 @@ app.get("/api/config", async (c) => {
     auditPercent: policy.auditRateBps / 100,
     auditWindow: policy.auditWindow,
     priceTimestamp: price ? Number(price.timestamp) : undefined,
+    feeSponsor: feeSponsor ? { name: "OpenZeppelin Relayer", account: feeSponsor.account } : undefined,
   });
 });
 
@@ -370,33 +433,79 @@ app.post("/api/enroll", async (c) => {
     throw new BadRequest("this card is already enrolled");
   }
   const handle = randomBytes(32);
-  const { hash } = await signAndSubmit(
-    await adminProgram.enroll({
-      patient: handle,
-      pubkey: Buffer.from(pubkey),
-      cred_id: Buffer.from(credentialId),
-    }),
-    spec,
-  );
   const entry: PatientEntry = {
     handle: toHex(handle),
     label: nextLabel(patients.length),
     credentialId: credB64,
-    enrollTx: hash,
+    enrollTx: "",
     enrolledAt: new Date().toISOString(),
   };
+  if (body.caregiver === true) {
+    // The card belongs to a caregiver: it becomes a Stellar account, and the
+    // patient gets an account that delegates to it.
+    const card = await deployCardAccount(stellarRpc, admin, accountWasm.cardAccount, {
+      rpIdHash: createHash("sha256").update(config.rpId).digest(),
+      publicKey: pubkey,
+      credentialId,
+    });
+    const account = await deployPatientAccount(stellarRpc, admin, accountWasm.patientAccount, {
+      admin: admin.publicKey(),
+      program: programId,
+      caregivers: [card.contractId],
+    });
+    const { hash } = await signAndSubmit(
+      await adminProgram.enroll_account({ patient: handle, account: account.contractId }),
+      spec,
+    );
+    Object.assign(entry, {
+      enrollTx: hash,
+      account: account.contractId,
+      accountTx: account.hash,
+      caregiverAccount: card.contractId,
+      caregiverTx: card.hash,
+    });
+  } else {
+    const { hash } = await signAndSubmit(
+      await adminProgram.enroll({
+        patient: handle,
+        pubkey: Buffer.from(pubkey),
+        cred_id: Buffer.from(credentialId),
+      }),
+      spec,
+    );
+    entry.enrollTx = hash;
+  }
   save(PATIENTS_PATH, [...patients, entry]);
-  console.log(`enrolled ${entry.label} handle=${entry.handle} tx=${hash}`);
-  return c.json({ handle: entry.handle, label: entry.label, txHash: hash, explorerUrl: explorerTx(hash) });
+  console.log(
+    `enrolled ${entry.label} handle=${entry.handle} tx=${entry.enrollTx}` +
+      (entry.account ? ` account=${entry.account} caregiver=${entry.caregiverAccount}` : ""),
+  );
+  return c.json({
+    handle: entry.handle,
+    label: entry.label,
+    txHash: entry.enrollTx,
+    explorerUrl: explorerTx(entry.enrollTx),
+    ...(entry.account
+      ? {
+          caregiver: {
+            account: entry.account,
+            accountTx: entry.accountTx,
+            cardAccount: entry.caregiverAccount,
+            cardAccountTx: entry.caregiverTx,
+          },
+        }
+      : {}),
+  });
 });
 
 app.get("/api/patients", (c) =>
   c.json(
-    loadPatients().map(({ handle, label, credentialId, enrollTx }) => ({
+    loadPatients().map(({ handle, label, credentialId, enrollTx, account }) => ({
       handle,
       label,
       credentialId,
       enrollTx,
+      caregiver: Boolean(account),
     })),
   ),
 );
@@ -413,15 +522,31 @@ app.post("/api/visit/challenge", async (c) => {
 
   const beacon = await dailyBeacon();
   const visit: Visit = { patient: Buffer.from(fromHex(handle)), kader, service, nonce: randomBytes(16), beacon };
-  const challenge = (await relayProgram.challenge({ visit })).result;
-  prune(pendingVisits);
   const nonce = toHex(visit.nonce);
+  const delegated = delegatedFor(patient);
+  let challenge: Uint8Array;
+  if (delegated) {
+    // The caregiver's card signs the patient account's authorization payload.
+    const call = await beginDelegated(stellarRpc, relayer, {
+      program: programId,
+      method: "record_visit_for",
+      args: spec.funcArgsToScVals("record_visit_for", { visit }),
+      ...delegated,
+    });
+    prune(pendingDelegated);
+    pendingDelegated.set(`visit:${nonce}`, { value: call, label: patient.label, createdAt: Date.now() });
+    challenge = call.payload;
+  } else {
+    challenge = (await relayProgram.challenge({ visit })).result;
+  }
+  prune(pendingVisits);
   pendingVisits.set(nonce, { value: visit, label: patient.label, createdAt: Date.now() });
   return c.json({
     nonce,
     challenge: base64urlEncode(challenge),
     rpId: config.rpId,
     credentialId: patient.credentialId,
+    caregiver: Boolean(delegated),
     kader,
     service,
   });
@@ -432,16 +557,31 @@ app.post("/api/visit/submit", async (c) => {
   const nonce = str(body, "nonce");
   const pending = pendingVisits.get(nonce);
   if (!pending) throw new BadRequest("unknown or expired visit; request a new challenge");
-  const args: RecordVisitArgs = { visit: pending.value, ...assertionArgs(body) };
+  const delegated = pendingDelegated.get(`visit:${nonce}`);
 
   const before = await kaderBalance();
-  const tx = await relayProgram.record_visit(args);
-  const { hash, result, events } = await signAndSubmit(tx, spec);
-  const paid = result.unwrap();
+  let hash: string;
+  let paid: PaidVisit;
+  let events;
+  if (delegated) {
+    const tx = await delegated.value.finish(cardSignature(body));
+    const out = await send(tx);
+    if (!out.returnValue) throw new TxError("record_visit_for returned nothing", out.hash);
+    ({ hash, events } = out);
+    paid = (spec.funcResToNative("record_visit_for", out.returnValue) as contract.Result<PaidVisit>).unwrap();
+    pendingDelegated.delete(`visit:${nonce}`);
+    lastPaid = { kind: "delegated", tx };
+  } else {
+    const args: RecordVisitArgs = { visit: pending.value, ...assertionArgs(body) };
+    const tx = await relayProgram.record_visit(args);
+    const out = await signAndSubmit(tx, spec, send);
+    ({ hash, events } = out);
+    paid = out.result.unwrap();
+    lastPaid = { kind: "card", args, tx };
+  }
   // The draw is not in the return value: only the VisitPaid event carries it.
   const audit = visitDrawnForAudit(events, programId);
   pendingVisits.delete(nonce);
-  lastPaid = { args, tx };
   const after = await kaderBalance();
   const entry: VisitEntry = {
     nonce,
@@ -476,16 +616,20 @@ app.post("/api/visit/submit", async (c) => {
 app.post("/api/visit/replay", async (c) => {
   if (!lastPaid) throw new BadRequest("no paid visit to replay yet");
   // 1. Simulation: what any honest client sees before sending.
-  const replay = await relayProgram.record_visit(lastPaid.args);
-  if (!(replay.simulation && "error" in replay.simulation)) {
+  const simulation =
+    lastPaid.kind === "card"
+      ? (await relayProgram.record_visit(lastPaid.args)).simulation
+      : await stellarRpc.simulateTransaction(lastPaid.tx);
+  if (!(simulation && "error" in simulation)) {
     return c.json({ error: { name: "Unexpected", message: "Replay simulated successfully." } }, 500);
   }
-  const simulated = decodeError(replay.simulation.error, spec);
+  const simulated = decodeError(simulation.error, spec);
   // 2. On-chain: send it anyway with the paid visit's footprint, so the
   //    rejection is a failed transaction anyone can look up.
   let onChain: { txHash: string; explorerUrl: string; error: string } | undefined;
-  if (lastPaid.tx.built) {
-    const failed = await resendWithoutSimulation(relayer, lastPaid.tx.built);
+  const built = lastPaid.kind === "card" ? lastPaid.tx.built : lastPaid.tx;
+  if (built) {
+    const failed = await resendWithoutSimulation(relayer, built);
     if (failed.hash) {
       onChain = {
         txHash: failed.hash,
@@ -522,12 +666,55 @@ app.get("/api/payouts", async (c) => {
   return c.json({ now: Math.floor(Date.now() / 1000), payouts: rows });
 });
 
+/** Grants shown even before their first deposit. */
+const GRANT_IDS = [1n, 2n, 3n];
+
+app.get("/api/grants", async (c) => {
+  const latest = (await stellarRpc.getLatestLedger()).sequence;
+  let deposits: GrantDeposit[] | undefined;
+  // About 5.8 days back, inside testnet RPC's event retention; one day if that is refused.
+  for (const back of [100_000, 17_280]) {
+    try {
+      deposits = await grantDeposits(stellarRpc, deployment.token.contractId, programId, Math.max(latest - back, 1));
+      break;
+    } catch (err) {
+      if (back === 17_280) throw err;
+    }
+  }
+  const totals = totalsByGrant(deposits ?? []);
+  const ids = [...new Set([...GRANT_IDS, ...totals.keys()])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return c.json({
+    grants: ids.map((id) => ({
+      id: id.toString(),
+      address: grantAddress(programId, id),
+      totalDisplay: formatTusd(totals.get(id) ?? 0n),
+      deposits: (deposits ?? []).filter((d) => d.grantId === id).map((d) => ({ txHash: d.txHash, from: d.from })),
+    })),
+  });
+});
+
 app.post("/api/audit/challenge", async (c) => {
   const body = await jsonBody(c);
   const visit = visitEntry(str(body, "nonce"));
   const patient = loadPatients().find((p) => p.handle === visit.handle);
   if (!patient) throw new BadRequest("unknown patient");
-  const challenge = (await auditorProgram.audit_challenge({ visit_nonce: nonceOf(body), auditor })).result;
+  const delegated = delegatedFor(patient);
+  let challenge: Uint8Array;
+  if (delegated) {
+    // The auditor authorizes as an account; the caregiver's card taps for the patient's account.
+    const call = await beginDelegated(stellarRpc, relayer, {
+      program: programId,
+      method: "pass_audit_for",
+      args: spec.funcArgsToScVals("pass_audit_for", { visit_nonce: nonceOf(body), auditor }),
+      ...delegated,
+      cosigners: [auditorKeys],
+    });
+    prune(pendingDelegated);
+    pendingDelegated.set(`audit:${visit.nonce}`, { value: call, label: patient.label, createdAt: Date.now() });
+    challenge = call.payload;
+  } else {
+    challenge = (await auditorProgram.audit_challenge({ visit_nonce: nonceOf(body), auditor })).result;
+  }
   return c.json({
     nonce: visit.nonce,
     challenge: base64urlEncode(challenge),
@@ -541,11 +728,23 @@ app.post("/api/audit/pass", async (c) => {
   const body = await jsonBody(c);
   const visit = visitEntry(str(body, "nonce"));
   const before = await kaderBalance();
-  const { hash, result } = await signAndSubmit(
-    await auditorProgram.pass_audit({ visit_nonce: nonceOf(body), auditor, ...assertionArgs(body) }),
-    spec,
-  );
-  const amount = result.unwrap();
+  const delegated = pendingDelegated.get(`audit:${visit.nonce}`);
+  let hash: string;
+  let amount: bigint;
+  if (delegated) {
+    const out = await send(await delegated.value.finish(cardSignature(body)));
+    if (!out.returnValue) throw new TxError("pass_audit_for returned nothing", out.hash);
+    hash = out.hash;
+    amount = (spec.funcResToNative("pass_audit_for", out.returnValue) as contract.Result<bigint>).unwrap();
+    pendingDelegated.delete(`audit:${visit.nonce}`);
+  } else {
+    const out = await signAndSubmit(
+      await auditorProgram.pass_audit({ visit_nonce: nonceOf(body), auditor, ...assertionArgs(body) }),
+      spec,
+    );
+    hash = out.hash;
+    amount = out.result.unwrap();
+  }
   console.log(`audit passed ${visit.label} nonce=${visit.nonce} tx=${hash}`);
   return c.json({
     txHash: hash,
@@ -567,7 +766,7 @@ app.post("/api/settle", async (c) => {
   const body = await jsonBody(c);
   const visit = visitEntry(str(body, "nonce"));
   const before = await kaderBalance();
-  const { hash, result } = await signAndSubmit(await relayProgram.settle({ visit_nonce: nonceOf(body) }), spec);
+  const { hash, result } = await signAndSubmit(await relayProgram.settle({ visit_nonce: nonceOf(body) }), spec, send);
   const status = result.unwrap().tag;
   console.log(`settled ${visit.label} nonce=${visit.nonce} status=${status} tx=${hash}`);
   return c.json({ txHash: hash, explorerUrl: explorerTx(hash), status, ...balances(before, await kaderBalance()) });

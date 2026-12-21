@@ -8,8 +8,12 @@
 //
 // Neither has user verification, matching a card or key with no PIN set.
 //
+// Then a caregiver run (USB key, desktop): a patient enrolled with a
+// caregiver's key, a visit and replay, and the audit tap if the visit is drawn.
+//
 //   npm run e2e                         (server must be running on BASE_URL)
 //   E2E_TRANSPORTS=usb npm run e2e      (one transport only)
+//   E2E_CAREGIVER=0 npm run e2e         (skip the caregiver run)
 //
 // Screenshots of the first transport go to docs/screenshots/.
 import { mkdirSync } from "node:fs";
@@ -125,6 +129,10 @@ async function runFlow(browser: Browser, transport: Transport, screenshots: bool
     check(transport, "anyone settles the held share after the window", true, (await released.textContent()) ?? "");
   }
   check(transport, "payout row shows Released", (await row.getAttribute("data-status")) === "Released");
+  const grantAddress = page.locator(".grant-address").first();
+  await grantAddress.waitFor({ timeout: 30_000 });
+  const w = (await grantAddress.textContent()) ?? "";
+  check(transport, "grants listed with muxed contract deposit addresses", w.startsWith("W"), `${w.slice(0, 12)}…`);
   await shot("payouts");
 
   // A clinician attests the outcome: one-time bonus to the kader.
@@ -141,6 +149,68 @@ async function runFlow(browser: Browser, transport: Transport, screenshots: bool
   await context.close();
 }
 
+/** A patient enrolled with a caregiver's key: the caregiver taps for visits and audits. */
+async function runCaregiverFlow(browser: Browser): Promise<void> {
+  const tag = "usb";
+  const name = "caregiver";
+  const report = (what: string, ok: boolean, detail = "") => check(tag, `${name}: ${what}`, ok, detail);
+  const context = await browser.newContext({ ...devices["Desktop Chrome"], baseURL: BASE_URL });
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("WebAuthn.enable", { enableUI: false });
+  const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      transport: "usb",
+      hasResidentKey: true,
+      hasUserVerification: false,
+      isUserVerified: false,
+      automaticPresenceSimulation: true,
+    },
+  });
+  console.log(`\n[caregiver] virtual authenticator ${authenticatorId}: the caregiver's USB key`);
+
+  await page.goto("/#/enroll");
+  await page.getByRole("button", { name: /Enroll with a caregiver's card/ }).click();
+  const enrolled = page.getByText(/^Enrolled as Patient/);
+  await enrolled.waitFor({ timeout: 180_000 });
+  const label = (await enrolled.textContent())?.replace("Enrolled as ", "") ?? "";
+  const accounts = await page.locator(".success a[href*='/contract/']").count();
+  report("enrolled with a patient account and a caregiver card account", accounts === 2, label);
+
+  await page.goto("/#/visit");
+  const choice = page.getByRole("radio", { name: new RegExp(`^${label}\\b`) });
+  await choice.check();
+  report("patient is marked as tapped for by a caregiver", (await page.locator(".choice", { has: choice }).locator(".via").count()) === 1);
+  await page.getByRole("button", { name: /Tap patient card/ }).click();
+  const paid = page.getByRole("heading", { name: /^Paid / });
+  await paid.waitFor({ timeout: 120_000 });
+  report("the caregiver's tap pays the visit", true, (await paid.textContent()) ?? "");
+  const balances = (await page.locator(".facts dd.num").textContent()) ?? "";
+  report("kader balance changed", /→/.test(balances), balances);
+
+  await page.getByRole("button", { name: /Replay this signature/ }).click();
+  const rejected = page.getByText(/^Rejected: /);
+  await rejected.waitFor({ timeout: 90_000 });
+  const rejection = (await rejected.textContent()) ?? "";
+  report("replay rejected with NonceUsed", rejection.includes("NonceUsed"), rejection);
+
+  const drawn = (await page.locator(".facts dd[data-audit]").getAttribute("data-audit")) === "drawn";
+  await page.getByRole("link", { name: /Payouts and audits/ }).click();
+  const row = page.locator(".payout").first();
+  await row.waitFor({ timeout: 30_000 });
+  if (drawn) {
+    await row.getByRole("button", { name: /Patient taps for the auditor/ }).click();
+    const passed = row.getByText(/^Audit passed: released /);
+    await passed.waitFor({ timeout: 120_000 });
+    report("the caregiver's tap passes the audit", true, (await passed.textContent()) ?? "");
+    report("payout row shows Released", (await row.getAttribute("data-status")) === "Released");
+  } else {
+    report("visit not drawn: held until the window ends", (await row.getAttribute("data-status")) === "held");
+  }
+  await context.close();
+}
+
 async function main(): Promise<void> {
   const transports = parseTransports();
   mkdirSync(SHOTS, { recursive: true });
@@ -149,6 +219,7 @@ async function main(): Promise<void> {
     for (const [i, transport] of transports.entries()) {
       await runFlow(browser, transport, i === 0);
     }
+    if (process.env.E2E_CAREGIVER !== "0") await runCaregiverFlow(browser);
   } finally {
     await browser.close();
   }

@@ -10,23 +10,50 @@
 //  7. audit lottery: more patients until two visits are drawn for audit and one is not;
 //     pass one audit with a fresh card tap, let one expire, settle the unaudited one
 //  8. clinician attests an outcome: bonus paid once
-//  9. the same contract reads Reflector's testnet FX feed (EUR)
+//  9. caregiver delegation (CAP-71): a patient account pays a visit on a caregiver's
+//     card tap, refuses a stranger's card, and a caregiver's tap passes its audit
+// 10. per-grant deposit addresses (Protocol 30 muxed contract addresses): a donor
+//     pays two grants' W addresses; the program is credited and the token's events
+//     carry each grant ID
+// 11. the same contract reads Reflector's testnet FX feed (EUR)
+// 12. if `make relayer` ran: a visit whose fee an OpenZeppelin Relayer pays (fee bump)
 // Exits non-zero if any expectation failed.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { WASM_PATH, keypairFromEnv, writeDeployment, type DemoRecord } from "../src/config.ts";
+import { Asset, Keypair, Operation, contract } from "@stellar/stellar-sdk";
+import { depositToGrant, grantAddress, grantDeposits, totalsByGrant } from "../src/grants.ts";
+import { ozRelayerFromFile, submitSponsored } from "../src/ozrelayer.ts";
+import {
+  PATIENT_ACCOUNT_WASM_PATH,
+  WASM_PATH,
+  keypairFromEnv,
+  writeDeployment,
+  type DemoRecord,
+} from "../src/config.ts";
+import {
+  deployCardAccount,
+  deployPatientAccount,
+  prepareDelegated,
+  submitDelegated,
+  type CardSignature,
+  type DelegatedCall,
+} from "../src/delegation.ts";
 import {
   TxError,
   careProgramClient,
   decodeError,
+  TESTNET,
+  assertSimulated,
   explorerContract,
   explorerTx,
   fiatAsset,
+  friendbot,
   oracleClient,
   resendWithoutSimulation,
   rpcServer,
   signAndSubmit,
   simulationError,
+  submitOperation,
   tokenClient,
   visitDrawnForAudit,
   type CareProgram,
@@ -66,6 +93,9 @@ function record(name: string, outcome: Outcome, detail: string): void {
 const errText = (e: { name: string; code?: number } | undefined) =>
   e ? `${e.name}${e.code === undefined ? "" : ` (#${e.code})`}` : "simulation succeeded";
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Decodes an error against a given contract's error names. */
+const decodeWith = (err: unknown, spec: contract.Spec) =>
+  decodeError(err instanceof TxError && err.decoded ? err.decoded.detail : err, spec);
 
 type RecordVisitArgs = Parameters<CareProgram["record_visit"]>[0];
 type Program = Awaited<ReturnType<typeof careProgramClient>>;
@@ -126,7 +156,7 @@ async function main(): Promise<void> {
   };
 
   // ------------------------------------------------------------ rupiah tariff
-  console.log("\n[demo 1/8] Rupiah tariff, converted by the fx_oracle");
+  console.log("\n[demo 1/10] Rupiah tariff, converted by the fx_oracle");
   const rate = deployment.fxOracle.rate;
   const price = BigInt(rate.price);
   const quote = (await relayProgram.quote()).result.unwrap();
@@ -154,12 +184,12 @@ async function main(): Promise<void> {
   console.log(`    operator restores 1 USD = ${rate.usdIdr} IDR  tx ${restoredRateTx}`);
 
   // --------------------------------------------------------- enroll and swap
-  console.log("\n[demo 2/8] Enrolling a software-authenticator patient card");
+  console.log("\n[demo 2/10] Enrolling a software-authenticator patient card");
   const a = await enroll();
   console.log(`    patient  ${toHex(a.patient)} (random pseudonymous handle)`);
   console.log(`    tx ${a.tx}`);
 
-  console.log("\n[demo 3/8] Swapping in the second registered kader after the card signed");
+  console.log("\n[demo 3/10] Swapping in the second registered kader after the card signed");
   const signedForKader = await signVisit(a, await newVisit(a.patient));
   const swapped = await relayProgram.record_visit({
     ...signedForKader,
@@ -170,7 +200,7 @@ async function main(): Promise<void> {
   expectThat("second kader received nothing", (await balanceOf(kader2)) === 0n, formatTusd(await balanceOf(kader2)));
 
   // -------------------------------------------------------------- visit, split
-  console.log("\n[demo 4/8] Visit: challenge with today's beacon, card signs, relayer submits");
+  console.log("\n[demo 4/10] Visit: challenge with today's beacon, card signs, relayer submits");
   const payload = await signVisit(a, await newVisit(a.patient));
   const before = await balanceOf(kader);
   const reservedBefore = (await relayProgram.reserved()).result;
@@ -200,7 +230,7 @@ async function main(): Promise<void> {
   );
 
   // ------------------------------------------------------------------ replay
-  console.log("\n[demo 5/8] Replaying the same signed payload");
+  console.log("\n[demo 5/10] Replaying the same signed payload");
   const replay = await relayProgram.record_visit(payload);
   const replayError = simulationError(replay, spec);
   expectThat("replay is rejected in simulation", replayError?.name === "NonceUsed", errText(replayError));
@@ -222,7 +252,7 @@ async function main(): Promise<void> {
   expectThat("kader was paid only once", (await balanceOf(kader)) === after, formatTusd(await balanceOf(kader)));
 
   // ------------------------------------------------------ beacon, daily limit
-  console.log("\n[demo 6/8] Daily beacon and one paid visit per patient per day");
+  console.log("\n[demo 6/10] Daily beacon and one paid visit per patient per day");
   const b = await enroll();
   const madeUp = await signVisit(b, { ...(await newVisit(b.patient)), beacon: randomBytes(32) });
   const beaconError = simulationError(await relayProgram.record_visit(madeUp), spec);
@@ -240,7 +270,7 @@ async function main(): Promise<void> {
   );
 
   // ------------------------------------------------------------ audit lottery
-  console.log("\n[demo 7/8] Audit lottery, possession check and settlement");
+  console.log("\n[demo 7/10] Audit lottery, possession check and settlement");
   const draws: Array<{ card: Card; nonce: Buffer; held: bigint; tx: string; audit: boolean }> = [
     { card: a, nonce: payload.visit.nonce, held: paidVisit.held, tx: paid.hash, audit: drawnA },
   ];
@@ -328,7 +358,7 @@ async function main(): Promise<void> {
   }
 
   // ------------------------------------------------------------ outcome bonus
-  console.log("\n[demo 8/8] Clinician attests a treatment outcome");
+  console.log("\n[demo 8/10] Clinician attests a treatment outcome");
   const expectedBonus = fiatToToken(POLICY.bonusFiat, price);
   const kaderBeforeBonus = await balanceOf(kader);
   const bonus = await signAndSubmit(
@@ -364,6 +394,182 @@ async function main(): Promise<void> {
     "a kader without paid visits for the patient gets no bonus",
     notEligible?.name === "NotEligible",
     errText(notEligible),
+  );
+
+  // ---------------------------------------------------- caregiver delegation
+  console.log("\n[demo 9/10] Caregiver delegation: a patient account authorizes through a caregiver's card");
+  const rpIdHash = createHash("sha256").update(rpId).digest();
+  const auditorKeys = keypairFromEnv("AUDITOR_SECRET");
+  const patientAccountSpec = contract.Spec.fromWasm(readFileSync(PATIENT_ACCOUNT_WASM_PATH));
+  const newCardAccount = async (card: SoftwareAuthenticator) =>
+    deployCardAccount(server, admin, deployment.accountWasm.cardAccount, {
+      rpIdHash,
+      publicKey: card.publicKey,
+      credentialId: card.credentialId,
+    });
+  const tapWith =
+    (card: SoftwareAuthenticator) =>
+    async (challenge: Uint8Array): Promise<CardSignature> => {
+      const tap = card.getAssertion({ rpId, origin, challenge });
+      return {
+        authenticatorData: tap.authenticatorData,
+        clientDataJSON: tap.clientDataJSON,
+        signature: derToCompactLowS(tap.signatureDer),
+      };
+    };
+  const caregiverCard = new SoftwareAuthenticator();
+  const caregiver = await newCardAccount(caregiverCard);
+  console.log(`    caregiver card account  ${caregiver.contractId}  tx ${caregiver.hash}`);
+  const strangerCard = new SoftwareAuthenticator();
+  const stranger = await newCardAccount(strangerCard);
+  console.log(`    unregistered card       ${stranger.contractId}  tx ${stranger.hash}`);
+  const newDelegatedPatient = async () => {
+    const account = await deployPatientAccount(server, admin, deployment.accountWasm.patientAccount, {
+      admin: admin.publicKey(),
+      program: programId,
+      caregivers: [caregiver.contractId],
+    });
+    const handle = randomBytes(32);
+    const enrolled = await signAndSubmit(
+      await adminProgram.enroll_account({ patient: handle, account: account.contractId }),
+      spec,
+    );
+    return { handle, account: account.contractId, deployTx: account.hash, enrollTx: enrolled.hash };
+  };
+  const visitCall = (patient: { handle: Buffer; account: string }, visit: Visit): Omit<DelegatedCall, "caregiver" | "tap"> => ({
+    program: programId,
+    method: "record_visit_for",
+    args: spec.funcArgsToScVals("record_visit_for", { visit }),
+    account: patient.account,
+  });
+  const d = await newDelegatedPatient();
+  console.log(`    patient account         ${d.account}  tx ${d.deployTx}`);
+  console.log(`    enrolled with account   tx ${d.enrollTx}`);
+
+  let strangerError: ReturnType<typeof decodeError> | undefined;
+  try {
+    await prepareDelegated(server, relayer, {
+      ...visitCall(d, await newVisit(d.handle)),
+      caregiver: stranger.contractId,
+      tap: tapWith(strangerCard),
+    });
+  } catch (err) {
+    strangerError = decodeWith(err, patientAccountSpec);
+  }
+  expectThat(
+    "a card that is not one of the patient's caregivers is refused",
+    strangerError?.name === "UnknownDelegate",
+    errText(strangerError),
+  );
+
+  const dVisit = await newVisit(d.handle);
+  const beforeDelegated = await balanceOf(kader);
+  const delegated = await submitDelegated(server, relayer, {
+    ...visitCall(d, dVisit),
+    caregiver: caregiver.contractId,
+    tap: tapWith(caregiverCard),
+  });
+  const afterDelegated = await balanceOf(kader);
+  console.log(`    tx ${delegated.hash}`);
+  console.log(`    ${explorerTx(delegated.hash)}`);
+  expectThat(
+    "a registered caregiver's card tap pays the visit",
+    afterDelegated - beforeDelegated === expectedUpfront,
+    `+${formatTusd(afterDelegated - beforeDelegated)} (the same split as a card tap)`,
+  );
+
+  const delegatedReplay = await resendWithoutSimulation(relayer, delegated.prepared);
+  const delegatedReplayError = delegatedReplay.decoded ? decodeError(delegatedReplay.decoded.detail, spec) : undefined;
+  console.log(`    failed replay tx ${delegatedReplay.hash}`);
+  expectThat(
+    "the delegated visit submitted again fails on-chain",
+    delegatedReplayError?.name === "NonceUsed",
+    delegatedReplayError ? `txFailed, ${errText(delegatedReplayError)}` : delegatedReplay.message,
+  );
+
+  // The audit lottery applies to delegated visits too. A visit drawn for audit
+  // is released by a second caregiver tap together with the auditor.
+  const firstDraw = visitDrawnForAudit(delegated.events, programId);
+  const delegatedDraws = [{ patient: d, nonce: dVisit.nonce, tx: delegated.hash, audit: firstDraw }];
+  console.log(`    visit 1: ${firstDraw ? "drawn for audit" : "not drawn"}`);
+  for (let i = 0; !delegatedDraws.some((x) => x.audit) && i < 3; i++) {
+    const p = await newDelegatedPatient();
+    const visit = await newVisit(p.handle);
+    const out = await submitDelegated(server, relayer, {
+      ...visitCall(p, visit),
+      caregiver: caregiver.contractId,
+      tap: tapWith(caregiverCard),
+    });
+    const audit = visitDrawnForAudit(out.events, programId);
+    delegatedDraws.push({ patient: p, nonce: visit.nonce, tx: out.hash, audit });
+    console.log(`    visit ${delegatedDraws.length}: ${audit ? "drawn for audit" : "not drawn"}  tx ${out.hash}`);
+  }
+  const drawnDelegated = delegatedDraws.find((x) => x.audit);
+  let delegatedAuditTx: string | undefined;
+  if (drawnDelegated) {
+    const kaderBeforeAudit = await balanceOf(kader);
+    const audit = await submitDelegated(server, relayer, {
+      program: programId,
+      method: "pass_audit_for",
+      args: spec.funcArgsToScVals("pass_audit_for", { visit_nonce: drawnDelegated.nonce, auditor: auditorId }),
+      account: drawnDelegated.patient.account,
+      caregiver: caregiver.contractId,
+      tap: tapWith(caregiverCard),
+      cosigners: [auditorKeys],
+    });
+    delegatedAuditTx = audit.hash;
+    const status = (await relayProgram.get_payout({ visit_nonce: drawnDelegated.nonce })).result?.status.tag;
+    console.log(`    audit tx ${audit.hash}`);
+    expectThat(
+      "a caregiver's tap with the auditor passes the possession check",
+      status === "Released" && (await balanceOf(kader)) - kaderBeforeAudit === expectedHeld,
+      `${status}, kader +${formatTusd((await balanceOf(kader)) - kaderBeforeAudit)}`,
+    );
+  } else {
+    record(
+      "a caregiver's tap with the auditor passes the possession check",
+      "SKIP",
+      `none of ${delegatedDraws.length} delegated visits was drawn for audit`,
+    );
+  }
+
+  // ------------------------------------------------- per-grant deposit addresses
+  console.log("\n[demo 10/10] Per-grant deposit addresses: the program's address with a grant ID (W...)");
+  const donor = Keypair.random();
+  await friendbot(server, donor.publicKey());
+  await submitOperation(server, donor, Operation.changeTrust({ asset: new Asset(deployment.token.code, deployment.token.issuer) }), {
+    soroban: false,
+  });
+  const issuerToken = await tokenClient(deployment.token.contractId, keypairFromEnv("ISSUER_SECRET"));
+  const donorFunding = 100_000_000n;
+  await signAndSubmit(await issuerToken.mint({ to: donor.publicKey(), amount: donorFunding }));
+  console.log(`    donor     ${donor.publicKey()} (throwaway, holds ${formatTusd(donorFunding)})`);
+  const grants = [
+    { id: 1n, amount: 60_000_000n },
+    { id: 2n, amount: 40_000_000n },
+  ].map((g) => ({ ...g, address: grantAddress(programId, g.id) }));
+  const programBefore = await balanceOf(programId);
+  const depositTxs: string[] = [];
+  let firstLedger = 0;
+  for (const g of grants) {
+    const out = await depositToGrant(server, donor, deployment.token.contractId, g.address, g.amount);
+    depositTxs.push(out.hash);
+    firstLedger ||= out.ledger;
+    console.log(`    grant ${g.id}   ${g.address}`);
+    console.log(`              +${formatTusd(g.amount)}  tx ${out.hash}`);
+  }
+  const programAfter = await balanceOf(programId);
+  expectThat(
+    "a deposit to a grant's address credits the program itself",
+    programAfter - programBefore === donorFunding,
+    `program +${formatTusd(programAfter - programBefore)}`,
+  );
+  const deposits = await grantDeposits(server, deployment.token.contractId, programId, firstLedger);
+  const totals = totalsByGrant(deposits.filter((x) => depositTxs.includes(x.txHash)));
+  expectThat(
+    "each deposit carries its grant ID in the token's transfer event",
+    grants.every((g) => totals.get(g.id) === g.amount) && totals.size === grants.length,
+    grants.map((g) => `grant ${g.id}: ${formatTusd(totals.get(g.id) ?? 0n)}`).join(", "),
   );
 
   // ---------------------------------------------------- Reflector compatibility
@@ -405,6 +611,55 @@ async function main(): Promise<void> {
     record("care_program quotes from Reflector", "SKIP", `external feed unavailable: ${(err as Error).message}`);
   }
 
+  // ------------------------------------------------ fees paid by an OZ Relayer
+  console.log("\n[extra] Fees paid through a self-hosted OpenZeppelin Relayer (fee bump)");
+  const oz = ozRelayerFromFile();
+  let sponsored: DemoRecord["sponsored"];
+  if (!oz) {
+    record("the OpenZeppelin Relayer pays a visit's fee", "SKIP", "no relayer/.env: run `make relayer` first");
+  } else {
+    try {
+      const xlm = await tokenClient(Asset.native().contractId(TESTNET.networkPassphrase));
+      const xlmOf = async (id: string) => (await xlm.balance({ id })).result;
+      // The transaction's source is a fresh account that signs it and pays nothing.
+      const submitter = Keypair.random();
+      await friendbot(server, submitter.publicKey());
+      const e = await enroll();
+      const args = await signVisit(e, await newVisit(e.patient));
+      const tx = await (await careProgramClient(programId, submitter)).record_visit(args);
+      assertSimulated(tx, spec);
+      await tx.sign();
+      if (!tx.signed) throw new Error("the visit was not signed");
+      const [kaderBefore, submitterBefore, sponsorBefore] = await Promise.all([
+        balanceOf(kader),
+        xlmOf(submitter.publicKey()),
+        xlmOf(oz.account),
+      ]);
+      const out = await submitSponsored(server, oz, tx.signed);
+      const [kaderAfter, submitterAfter, sponsorAfter] = await Promise.all([
+        balanceOf(kader),
+        xlmOf(submitter.publicKey()),
+        xlmOf(oz.account),
+      ]);
+      console.log(`    fee bump tx ${out.hash} (relayer transaction ${out.relayerTxId})`);
+      console.log(`    ${explorerTx(out.hash)}`);
+      expectThat(
+        "a visit sent through the OpenZeppelin Relayer pays the kader",
+        kaderAfter - kaderBefore === expectedUpfront,
+        `+${formatTusd(kaderAfter - kaderBefore)}`,
+      );
+      const fee = sponsorBefore - sponsorAfter;
+      expectThat(
+        "the relayer's account paid the fee and the transaction's source paid nothing",
+        fee > 0n && submitterAfter === submitterBefore,
+        `relayer -${fee} stroops, source ${submitterAfter - submitterBefore} stroops`,
+      );
+      sponsored = { visitTx: out.hash, relayerAccount: oz.account, source: submitter.publicKey(), feeStroops: fee.toString() };
+    } catch (err) {
+      record("the OpenZeppelin Relayer pays a visit's fee", "FAIL", (err as Error).message);
+    }
+  }
+
   const demo: DemoRecord = {
     ranAt: new Date().toISOString(),
     patientHandle: toHex(a.patient),
@@ -426,6 +681,22 @@ async function main(): Promise<void> {
     ...(heldReleasedTx ? { heldReleasedTx } : {}),
     bonusTx: bonus.hash,
     bonusAmount: expectedBonus.toString(),
+    delegation: {
+      caregiverAccount: caregiver.contractId,
+      caregiverDeployTx: caregiver.hash,
+      strangerAccount: stranger.contractId,
+      strangerError: strangerError?.name ?? "none",
+      patientAccount: d.account,
+      patientAccountDeployTx: d.deployTx,
+      enrollAccountTx: d.enrollTx,
+      visitTx: delegated.hash,
+      replayRejectedTx: delegatedReplay.hash ?? "",
+      replayError: delegatedReplayError?.name ?? "none",
+      draws: delegatedDraws.map((x) => ({ visitTx: x.tx, audit: x.audit })),
+      ...(delegatedAuditTx ? { auditPassedTx: delegatedAuditTx } : {}),
+    },
+    ...(sponsored ? { sponsored } : {}),
+    grants: grants.map((g, i) => ({ id: g.id.toString(), address: g.address, amount: g.amount.toString(), depositTx: depositTxs[i] ?? "" })),
     ...(reflector ? { reflector } : {}),
   };
   writeDeployment({ ...deployment, demo });
@@ -445,6 +716,7 @@ async function main(): Promise<void> {
   if (replayRejectedTx) console.log(`  failed replay ${explorerTx(replayRejectedTx)}`);
   if (auditPassedTx) console.log(`  audit passed  ${explorerTx(auditPassedTx)}`);
   console.log(`  bonus         ${explorerTx(bonus.hash)}`);
+  console.log(`  caregiver tap ${explorerTx(delegated.hash)}`);
   console.log("  Public values written to deployments/testnet.json; secrets to .env.");
   console.log(`\n${failed.length === 0 ? "DEMO PASSED" : `DEMO FAILED (${failed.length} check(s))`}`);
   if (failed.length > 0) process.exitCode = 1;

@@ -179,7 +179,7 @@ async function renderVisit(): Promise<void> {
         "label",
         { class: "choice" },
         h("input", { type: "radio", name: "patient", value: p.handle, checked: i === patients.length - 1 }),
-        h("span", { class: "choice-label" }, p.label),
+        patientLabel(p),
         h("span", { class: "mono muted" }, short(p.handle, 8, 6)),
       ),
     );
@@ -196,6 +196,9 @@ async function renderVisit(): Promise<void> {
       set(0, "active");
       const challenge = await api.challenge(handle, Number(service.value));
       set(0, "done");
+      if (challenge.caregiver) {
+        status.replaceChildren(h("p", { class: "muted" }, "This patient is enrolled through a caregiver: the caregiver taps their card."));
+      }
       step = 1;
       set(1, "active");
       const assertion = await signWithCard({
@@ -215,6 +218,16 @@ async function renderVisit(): Promise<void> {
       tap.disabled = false;
     }
   });
+}
+
+/** A patient's label, marked when their caregiver's card taps for them. */
+function patientLabel(p: Patient): HTMLSpanElement {
+  return h(
+    "span",
+    { class: "choice-label" },
+    p.label,
+    p.caregiver ? h("small", { class: "via" }, "caregiver's card ", id("kartu pendamping")) : null,
+  );
 }
 
 // ------------------------------------------------------------------- result
@@ -317,6 +330,7 @@ async function renderPayouts(): Promise<void> {
   setTab("payouts");
   const status = h("div", { class: "status", "aria-live": "polite" });
   const list = h("ul", { class: "payouts" });
+  const grantList = h("ul", { class: "enrolled grants" }, h("li", { class: "empty" }, "Reading deposits…"));
   const lede = config
     ? `Each visit pays ${config.upfrontPercent}% at once and holds the rest for ${config.auditWindow} s. ` +
       `${config.auditPercent}% of visits are drawn for audit: their held share is released only after an ` +
@@ -331,7 +345,34 @@ async function renderPayouts(): Promise<void> {
       status,
       list,
     ),
+    h(
+      "section",
+      { class: "panel" },
+      h("h2", {}, "Funding by grant ", id("Dana per hibah")),
+      h(
+        "p",
+        { class: "lede" },
+        "Each grant has its own deposit address: the program's address with the grant ID attached (a muxed contract address, Protocol 30). A donor sends TUSD to it from any Stellar wallet. The program receives the funds, and the token's transfer event records which grant they came for.",
+      ),
+      grantList,
+    ),
   );
+  void api
+    .grants()
+    .then(({ grants }) =>
+      grantList.replaceChildren(
+        ...grants.map((g) =>
+          h(
+            "li",
+            { class: "grant" },
+            h("span", { class: "choice-label" }, `Grant ${g.id}`, h("small", { class: "via" }, `${g.deposits.length} deposit(s)`)),
+            h("span", { class: "num" }, g.totalDisplay),
+            h("code", { class: "mono grant-address" }, g.address),
+          ),
+        ),
+      ),
+    )
+    .catch((err: unknown) => grantList.replaceChildren(errorBox(err)));
 
   let rows: PayoutRow[] = [];
   let skew = 0;
@@ -558,6 +599,12 @@ async function renderEnroll(): Promise<void> {
   const status = h("div", { class: "status", "aria-live": "polite" });
   const list = h("ul", { class: "enrolled" });
   const button = h("button", { class: "primary", type: "button", disabled: !webauthnAvailable() }, "Enroll a new card ", id("Daftarkan kartu baru"));
+  const caregiverButton = h(
+    "button",
+    { class: "secondary", type: "button", disabled: !webauthnAvailable() },
+    "Enroll with a caregiver's card ",
+    id("Daftarkan dengan kartu pendamping"),
+  );
 
   const refresh = async () => {
     const patients = await api.patients();
@@ -566,7 +613,7 @@ async function renderEnroll(): Promise<void> {
         h(
           "li",
           {},
-          h("span", { class: "choice-label" }, p.label),
+          patientLabel(p),
           h("span", { class: "mono muted" }, short(p.handle, 8, 6)),
           config ? txLink(`${config.explorer}/tx/${p.enrollTx}`, p.enrollTx) : null,
         ),
@@ -575,20 +622,50 @@ async function renderEnroll(): Promise<void> {
     if (patients.length === 0) list.append(h("li", { class: "empty" }, "No cards enrolled yet."));
   };
 
-  button.addEventListener("click", async () => {
+  const enroll = async (caregiver: boolean) => {
     if (!config) return;
     button.disabled = true;
-    status.replaceChildren(h("p", { class: "muted" }, "Tap the new card on the phone, or touch the USB key…"));
+    caregiverButton.disabled = true;
+    status.replaceChildren(
+      h(
+        "p",
+        { class: "muted" },
+        caregiver ? "Caregiver: tap your card on the phone, or touch the USB key…" : "Tap the new card on the phone, or touch the USB key…",
+      ),
+    );
     try {
       const credential = await createCardCredential(config.rpId);
-      status.replaceChildren(h("p", { class: "muted" }, "Admin is signing the enrollment on Stellar…"));
-      const result = await api.enroll(credential.credentialId, credential.publicKeySpki);
+      status.replaceChildren(
+        h(
+          "p",
+          { class: "muted" },
+          caregiver
+            ? "Admin is deploying the caregiver's card account and the patient's account on Stellar…"
+            : "Admin is signing the enrollment on Stellar…",
+        ),
+      );
+      const result = await api.enroll(credential.credentialId, credential.publicKeySpki, caregiver);
+      const explorer = config.explorer;
       status.replaceChildren(
         h(
           "div",
           { class: "success", role: "status" },
           h("strong", {}, `Enrolled as ${result.label}`),
           h("p", {}, "Transaction: ", txLink(result.explorerUrl, result.txHash)),
+          result.caregiver
+            ? h(
+                "p",
+                {},
+                "Patient account ",
+                h("a", { href: `${explorer}/contract/${result.caregiver.account}`, target: "_blank", rel: "noopener" }, short(result.caregiver.account)),
+                ", caregiver's card account ",
+                h(
+                  "a",
+                  { href: `${explorer}/contract/${result.caregiver.cardAccount}`, target: "_blank", rel: "noopener" },
+                  short(result.caregiver.cardAccount),
+                ),
+              )
+            : null,
         ),
       );
       await refresh();
@@ -596,8 +673,11 @@ async function renderEnroll(): Promise<void> {
       status.replaceChildren(errorBox(err));
     } finally {
       button.disabled = false;
+      caregiverButton.disabled = false;
     }
-  });
+  };
+  button.addEventListener("click", () => void enroll(false));
+  caregiverButton.addEventListener("click", () => void enroll(true));
 
   show(
     h(
@@ -609,7 +689,13 @@ async function renderEnroll(): Promise<void> {
         { class: "lede" },
         "Puskesmas staff register a FIDO2 NFC card or USB security key. The program admin signs the enrollment on Stellar. The patient gets a random handle and a fictional label, never a name or ID number.",
       ),
+      h(
+        "p",
+        { class: "muted" },
+        "A patient who cannot tap (a child, or someone too ill) can be enrolled with a caregiver's card instead. The patient gets a Stellar account that accepts only that caregiver's card, and only for visits and audits in this program.",
+      ),
       button,
+      caregiverButton,
       status,
       h("h3", {}, "Enrolled cards ", id("Kartu terdaftar")),
       list,
@@ -638,6 +724,9 @@ function renderFooter(cfg: AppConfig): void {
       h("dd", {}, `${cfg.tariffDisplay} per visit (${cfg.quoteDisplay} today)`),
       h("dt", {}, "RP ID"),
       h("dd", { class: "mono" }, cfg.rpId),
+      ...(cfg.feeSponsor
+        ? [h("dt", {}, "Fees paid by"), h("dd", {}, `${cfg.feeSponsor.name} `, link("account", cfg.feeSponsor.account))]
+        : []),
     ),
   );
 }

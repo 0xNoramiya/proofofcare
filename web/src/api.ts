@@ -20,6 +20,8 @@ export interface AppConfig {
   auditPercent: number;
   auditWindow: number;
   priceTimestamp?: number;
+  /** Set when an OpenZeppelin Relayer pays the fees (fee bump). */
+  feeSponsor?: { name: string; account: string };
 }
 
 export interface Patient {
@@ -27,6 +29,16 @@ export interface Patient {
   label: string;
   credentialId: string;
   enrollTx: string;
+  /** Enrolled through a caregiver: the caregiver's card taps for this patient. */
+  caregiver: boolean;
+}
+
+/** A grant's deposit address (the program's address with the grant ID) and what it received. */
+export interface Grant {
+  id: string;
+  address: string;
+  totalDisplay: string;
+  deposits: Array<{ txHash: string; from: string }>;
 }
 
 export interface EnrollResult {
@@ -34,6 +46,8 @@ export interface EnrollResult {
   label: string;
   txHash: string;
   explorerUrl: string;
+  /** For a caregiver enrollment: the patient's account and the caregiver card's account. */
+  caregiver?: { account: string; accountTx: string; cardAccount: string; cardAccountTx: string };
 }
 
 export interface Challenge {
@@ -41,6 +55,7 @@ export interface Challenge {
   challenge: string;
   rpId: string;
   credentialId: string;
+  caregiver: boolean;
   kader: string;
   service: number;
 }
@@ -144,13 +159,14 @@ type Assertion = { authenticatorData: string; clientDataJSON: string; signatureD
 export const api = {
   config: () => call<AppConfig>("GET", "/api/config"),
   patients: () => call<Patient[]>("GET", "/api/patients"),
-  enroll: (credentialId: string, publicKeySpki: string) =>
-    call<EnrollResult>("POST", "/api/enroll", { credentialId, publicKeySpki }),
+  enroll: (credentialId: string, publicKeySpki: string, caregiver = false) =>
+    call<EnrollResult>("POST", "/api/enroll", { credentialId, publicKeySpki, caregiver }),
   challenge: (patient: string, service: number) =>
     call<Challenge>("POST", "/api/visit/challenge", { patient, service }),
   submit: (body: { nonce: string } & Assertion) => call<PaidVisit>("POST", "/api/visit/submit", body),
   replay: () => call<ReplayResult>("POST", "/api/visit/replay"),
   payouts: () => call<{ now: number; payouts: PayoutRow[] }>("GET", "/api/payouts"),
+  grants: () => call<{ grants: Grant[] }>("GET", "/api/grants"),
   auditChallenge: (nonce: string) => call<AuditChallenge>("POST", "/api/audit/challenge", { nonce }),
   passAudit: (body: { nonce: string } & Assertion) => call<TxResult>("POST", "/api/audit/pass", body),
   failAudit: (nonce: string) => call<TxResult>("POST", "/api/audit/fail", { nonce }),
