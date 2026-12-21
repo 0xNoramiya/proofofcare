@@ -1,0 +1,16 @@
+[package]
+name = "batch"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+proof-of-care-zk-core = { path = "../../core" }
+risc0-zkvm = { version = "=3.2.0", default-features = false, features = ["std"] }
+
+# RISC Zero's forks that use the zkVM's accelerators for P-256 and SHA-256.
+[patch.crates-io]
+p256 = { git = "https://github.com/risc0/RustCrypto-elliptic-curves", tag = "p256/v0.13.2-risczero.1" }
+sha2 = { git = "https://github.com/risc0/RustCrypto-hashes", tag = "sha2-v0.10.9-risczero.0" }

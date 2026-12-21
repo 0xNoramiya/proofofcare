@@ -1,0 +1,11 @@
+#!/bin/sh
+# RISC Zero's Groth16 step runs `docker run` with no memory limit, which can
+# starve the whole machine. `make zk` puts this wrapper first on the prover's
+# PATH: it adds a limit, and lets the rest spill to swap.
+here=$(cd "$(dirname "$0")" && pwd)
+PATH=$(printf %s "$PATH" | tr ':' '\n' | grep -vxF "$here" | paste -sd: -)
+if [ "$1" = run ]; then
+  shift
+  exec docker run --memory="${ZK_MEMORY:-6g}" --memory-swap="${ZK_MEMORY_SWAP:-22g}" "$@"
+fi
+exec docker "$@"

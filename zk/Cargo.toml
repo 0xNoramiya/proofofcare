@@ -1,0 +1,12 @@
+# RISC Zero batch proofs. A separate workspace: building the guest needs the
+# RISC Zero toolchain (`rzup install`), which `make test` and CI do not.
+[workspace]
+resolver = "2"
+members = ["core", "host", "methods"]
+
+[profile.dev]
+opt-level = 3
+
+[profile.release]
+debug = 1
+lto = true
