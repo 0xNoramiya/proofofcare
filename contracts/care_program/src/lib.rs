@@ -1,34 +1,54 @@
 //! care_program: pays a community health worker (kader) only when the patient's
-//! own FIDO2 card signs the visit.
+//! own FIDO2 card or security key signs the visit.
 //!
 //! The card's WebAuthn assertion is the only authority `record_visit` accepts.
 //! There is no `require_auth` on that path: anyone may relay a signed visit, and
 //! the payee is fixed by the signed `Visit`, so relaying cannot redirect funds.
+//!
+//! Around that flow:
+//! - Daily beacon: the operator posts a random value each day and every visit
+//!   must carry it, so a card cannot sign visits ahead for days not yet begun.
+//! - At most one paid visit per patient per day.
+//! - Rupiah tariff: the tariff is set in rupiah and converted to token units at
+//!   payment time through a SEP-40 price oracle.
+//! - Split payout: a share is paid at once, the rest is held for an audit window.
+//! - Audit lottery: each visit is drawn for audit with a set probability. The
+//!   held share of an audited visit is released only after a registered auditor
+//!   obtains a fresh tap from the patient's card (a possession check). An audit
+//!   that fails or expires returns the held share to the program. The draw is
+//!   published only in the `VisitPaid` event, which contracts cannot read, and
+//!   both outcomes cost the same, so a caller cannot abort the transaction when
+//!   drawn and retry until it is not.
+//! - Outcome bonus: a registered clinician attests a treatment outcome, which
+//!   pays a one-time bonus to a kader who served the patient.
 #![no_std]
 
 mod b64;
+mod oracle;
 #[cfg(test)]
 mod test;
+mod webauthn;
+
+pub use oracle::{Asset, PriceData};
 
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error,
-    token::TokenClient, xdr::ToXdr, Address, Bytes, BytesN, Env,
+    token::TokenClient, xdr::ToXdr, Address, Bytes, BytesN, Env, Symbol,
 };
 
 const DAY_IN_LEDGERS: u32 = 17_280;
+const DAY_IN_SECONDS: u64 = 86_400;
 const INSTANCE_BUMP_THRESHOLD: u32 = 7 * DAY_IN_LEDGERS;
 const INSTANCE_BUMP_TO: u32 = 30 * DAY_IN_LEDGERS;
 const PERSISTENT_BUMP_THRESHOLD: u32 = 30 * DAY_IN_LEDGERS;
 const PERSISTENT_BUMP_TO: u32 = 120 * DAY_IN_LEDGERS;
+/// Daily entries (beacon, per-patient limit) only matter for their own day.
+const TEMPORARY_TTL: u32 = 2 * DAY_IN_LEDGERS;
+const BPS: u32 = 10_000;
 
-/// `clientDataJSON` must start with exactly these bytes, then the base64url
-/// challenge, then a closing quote. Anything after that is ignored.
-const CLIENT_DATA_PREFIX: &[u8; 36] = br#"{"type":"webauthn.get","challenge":""#;
-const CLIENT_DATA_HEAD_LEN: usize = CLIENT_DATA_PREFIX.len() + b64::ENCODED_LEN + 1;
-
-/// authenticatorData layout: rpIdHash (32) || flags (1) || signCount (4, big-endian).
-const AUTH_DATA_MIN_LEN: u32 = 37;
-const FLAG_USER_PRESENT: u8 = 0x01;
+/// Treatment outcome codes a clinician can attest (WHO TB outcome definitions).
+pub const OUTCOME_CURED: u32 = 1;
+pub const OUTCOME_TREATMENT_COMPLETED: u32 = 2;
 
 /// One visit, as signed by the patient's card.
 #[contracttype]
@@ -42,6 +62,25 @@ pub struct Visit {
     pub service: u32,
     /// Single-use nonce chosen by the client.
     pub nonce: BytesN<16>,
+    /// Today's beacon, as posted by the operator.
+    pub beacon: BytesN<32>,
+}
+
+/// What the patient's card signs when an auditor checks that the patient still
+/// holds it.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AuditCheck {
+    pub visit_nonce: BytesN<16>,
+    pub auditor: Address,
+}
+
+/// Everything a card can sign, tagged so one kind can never pass for another.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Statement {
+    Visit(Visit),
+    Audit(AuditCheck),
 }
 
 #[contracttype]
@@ -55,13 +94,102 @@ pub struct PatientRecord {
     pub counter: u32,
 }
 
+/// Program parameters, fixed at deployment.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Policy {
+    /// Tariff per paid visit, in whole units of `fiat` (e.g. rupiah).
+    pub tariff_fiat: i128,
+    /// One-time outcome bonus, in whole units of `fiat`. Zero disables bonuses.
+    pub bonus_fiat: i128,
+    /// SEP-40 symbol of the tariff currency, e.g. "IDR".
+    pub fiat: Symbol,
+    /// Oldest oracle price accepted, in seconds.
+    pub max_price_age: u64,
+    /// Share of each visit paid immediately, in basis points.
+    pub upfront_bps: u32,
+    /// Probability that a visit is drawn for audit, in basis points.
+    pub audit_rate_bps: u32,
+    /// Seconds after a visit during which the held share waits for an audit.
+    pub audit_window: u64,
+    /// Paid visits a kader needs with a patient before an outcome bonus.
+    pub min_visits_for_bonus: u32,
+}
+
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Config {
     pub admin: Address,
+    /// Posts the daily beacon. Has no access to funds.
+    pub operator: Address,
     pub token: Address,
+    /// SEP-40 price oracle for `policy.fiat`, based in the token's currency.
+    pub oracle: Address,
     pub rp_id_hash: BytesN<32>,
-    pub tariff: i128,
+    pub policy: Policy,
+}
+
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PayoutStatus {
+    /// Waiting for the window to end or for a possession check.
+    Open,
+    Released,
+    /// Audit failed or expired: the held share went back to the program.
+    Failed,
+}
+
+/// The held share of one paid visit, as stored.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Payout {
+    pub kader: Address,
+    pub patient: BytesN<32>,
+    pub held: i128,
+    pub due: u64,
+    /// Drawn for audit. A bool, so both outcomes take the same bytes.
+    pub audit: bool,
+    pub status: PayoutStatus,
+}
+
+/// The public view of a payout. Leaves out the draw: a contract calling
+/// `record_visit` must not be able to read it in the same transaction.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PayoutView {
+    pub kader: Address,
+    pub patient: BytesN<32>,
+    pub held: i128,
+    pub due: u64,
+    pub status: PayoutStatus,
+}
+
+/// Returned by `record_visit`. The audit draw is only in the `VisitPaid` event.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PaidVisit {
+    /// Tariff in token units at today's price.
+    pub total: i128,
+    /// Paid to the kader now.
+    pub upfront: i128,
+    /// Held until the audit window ends or the audit passes.
+    pub held: i128,
+    /// When the audit window ends (ledger seconds).
+    pub due: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PatientDay {
+    pub patient: BytesN<32>,
+    pub day: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PatientKader {
+    pub patient: BytesN<32>,
+    pub kader: Address,
 }
 
 /// One key enum for the whole contract, so no two entries can share a key.
@@ -69,9 +197,22 @@ pub struct Config {
 #[derive(Clone)]
 enum DataKey {
     Config,
+    /// Token units held for open payouts (instance).
+    Reserved,
     Kader(Address),
+    Auditor(Address),
+    Clinician(Address),
     Patient(BytesN<32>),
     Used(BytesN<16>),
+    Payout(BytesN<16>),
+    /// Paid visits per patient and kader.
+    Visits(PatientKader),
+    /// Outcome attested for a patient (one bonus per patient).
+    Bonus(BytesN<32>),
+    /// Beacon for a UTC day (temporary).
+    Beacon(u64),
+    /// A patient was paid for today (temporary).
+    PaidToday(PatientDay),
 }
 
 /// Error codes are public ABI: never renumber.
@@ -89,9 +230,28 @@ pub enum Error {
     InvalidTariff = 8,
     InvalidPublicKey = 9,
     AlreadyEnrolled = 10,
-    /// The token transfer to the kader failed: usually the program balance is
-    /// below the tariff, or the kader has no trustline. Nothing is consumed.
+    /// The token transfer failed, e.g. the kader has no trustline. Nothing is consumed.
     TransferFailed = 11,
+    /// The visit does not carry today's beacon, or none was posted today.
+    BadBeacon = 12,
+    /// This patient already had a paid visit today.
+    DailyLimit = 13,
+    AuditorNotRegistered = 14,
+    PayoutNotFound = 15,
+    /// The payout is not in a state, or not yet at a time, that allows this call.
+    NotSettleable = 16,
+    AuditWindowClosed = 17,
+    ClinicianNotRegistered = 18,
+    BonusAlreadyPaid = 19,
+    /// The kader has too few paid visits with this patient for a bonus.
+    NotEligible = 20,
+    PriceUnavailable = 21,
+    StalePrice = 22,
+    InvalidPolicy = 23,
+    /// Unreserved program balance is below the amount due. Nothing is consumed.
+    InsufficientFunds = 24,
+    BeaconAlreadyPosted = 25,
+    InvalidOutcome = 26,
 }
 
 #[contractevent]
@@ -102,6 +262,56 @@ pub struct VisitPaid {
     #[topic]
     pub patient: BytesN<32>,
     pub service: u32,
+    pub nonce: BytesN<16>,
+    pub total: i128,
+    pub upfront: i128,
+    pub held: i128,
+    /// Drawn for audit. Events are visible off-chain only.
+    pub audit: bool,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PayoutReleased {
+    #[topic]
+    pub kader: Address,
+    pub nonce: BytesN<16>,
+    pub amount: i128,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AuditPassed {
+    #[topic]
+    pub auditor: Address,
+    pub nonce: BytesN<16>,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AuditFailed {
+    pub nonce: BytesN<16>,
+    /// True if the window ran out, false if an auditor failed it.
+    pub expired: bool,
+    pub amount: i128,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BeaconPosted {
+    pub day: u64,
+    pub value: BytesN<32>,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OutcomeAttested {
+    #[topic]
+    pub clinician: Address,
+    #[topic]
+    pub patient: BytesN<32>,
+    pub kader: Address,
+    pub outcome: u32,
     pub amount: i128,
 }
 
@@ -110,6 +320,20 @@ pub struct VisitPaid {
 pub struct KaderRegistered {
     #[topic]
     pub kader: Address,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AuditorRegistered {
+    #[topic]
+    pub auditor: Address,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClinicianRegistered {
+    #[topic]
+    pub clinician: Address,
 }
 
 #[contractevent]
@@ -127,31 +351,57 @@ impl CareProgram {
     pub fn __constructor(
         env: Env,
         admin: Address,
+        operator: Address,
         token: Address,
+        oracle: Address,
         rp_id_hash: BytesN<32>,
-        tariff: i128,
+        policy: Policy,
     ) {
-        if tariff <= 0 {
+        if policy.tariff_fiat <= 0 {
             panic_with_error!(&env, Error::InvalidTariff);
+        }
+        if policy.bonus_fiat < 0
+            || policy.upfront_bps > BPS
+            || policy.audit_rate_bps > BPS
+            || policy.audit_window == 0
+            || policy.max_price_age == 0
+        {
+            panic_with_error!(&env, Error::InvalidPolicy);
         }
         let config = Config {
             admin,
+            operator,
             token,
+            oracle,
             rp_id_hash,
-            tariff,
+            policy,
         };
         env.storage().instance().set(&DataKey::Config, &config);
+        env.storage().instance().set(&DataKey::Reserved, &0_i128);
         bump_instance(&env);
     }
+
+    // ------------------------------------------------------------- admin
 
     /// Admin only. Registering an already registered kader is a no-op.
     pub fn register_kader(env: Env, kader: Address) {
         load_config(&env).admin.require_auth();
-        let key = DataKey::Kader(kader.clone());
-        env.storage().persistent().set(&key, &true);
-        bump_persistent(&env, &key);
-        bump_instance(&env);
+        set_flag(&env, DataKey::Kader(kader.clone()));
         KaderRegistered { kader }.publish(&env);
+    }
+
+    /// Admin only. Auditors run possession checks on visits drawn for audit.
+    pub fn register_auditor(env: Env, auditor: Address) {
+        load_config(&env).admin.require_auth();
+        set_flag(&env, DataKey::Auditor(auditor.clone()));
+        AuditorRegistered { auditor }.publish(&env);
+    }
+
+    /// Admin only. Clinicians attest treatment outcomes.
+    pub fn register_clinician(env: Env, clinician: Address) {
+        load_config(&env).admin.require_auth();
+        set_flag(&env, DataKey::Clinician(clinician.clone()));
+        ClinicianRegistered { clinician }.publish(&env);
     }
 
     /// Admin only. Binds a patient handle to one card's P-256 public key.
@@ -181,120 +431,432 @@ impl CareProgram {
         Ok(())
     }
 
-    /// The 32 bytes the card must sign: sha256(contract address XDR || visit XDR).
-    /// Clients obtain it by simulating this function, so they never re-encode `Visit`.
-    pub fn challenge(env: Env, visit: Visit) -> BytesN<32> {
-        compute_challenge(&env, &visit)
+    // ---------------------------------------------------------- operator
+
+    /// Operator only. Posts today's beacon (UTC day). One per day.
+    pub fn post_beacon(env: Env, value: BytesN<32>) -> Result<u64, Error> {
+        load_config(&env).operator.require_auth();
+        let day = today(&env);
+        let key = DataKey::Beacon(day);
+        let temporary = env.storage().temporary();
+        if temporary.has(&key) {
+            return Err(Error::BeaconAlreadyPosted);
+        }
+        temporary.set(&key, &value);
+        temporary.extend_ttl(&key, TEMPORARY_TTL, TEMPORARY_TTL);
+        bump_instance(&env);
+        BeaconPosted { day, value }.publish(&env);
+        Ok(day)
     }
 
-    /// Pays `visit.kader` the tariff if the enrolled card signed this exact visit.
-    /// Checks run in a fixed order so each failure maps to one error code.
+    // ------------------------------------------------------------- visits
+
+    /// The 32 bytes the card signs for a visit:
+    /// sha256(contract address XDR || Statement::Visit(visit) XDR).
+    /// Clients obtain it by simulating this function, so they never re-encode.
+    pub fn challenge(env: Env, visit: Visit) -> BytesN<32> {
+        compute_challenge(&env, &Statement::Visit(visit))
+    }
+
+    /// Pays `visit.kader` if the enrolled card signed this exact visit.
+    /// Checks run in a fixed order so each failure maps to one error code:
+    /// 1 kader, 2 patient, 3 nonce, 4 beacon, 5 daily limit, 6 RP ID,
+    /// 7 user present, 8 client data, 9 counter, 10 signature, 11 price and funds.
     pub fn record_visit(
         env: Env,
         visit: Visit,
         auth_data: Bytes,
         client_data_json: Bytes,
         sig: BytesN<64>,
-    ) -> Result<i128, Error> {
+    ) -> Result<PaidVisit, Error> {
         let config = load_config(&env);
         bump_instance(&env);
-        let storage = env.storage().persistent();
+        let persistent = env.storage().persistent();
 
         // 1. Kader registered.
         let kader_key = DataKey::Kader(visit.kader.clone());
-        if !storage.get::<_, bool>(&kader_key).unwrap_or(false) {
+        if !has_flag(&env, &kader_key) {
             return Err(Error::KaderNotRegistered);
         }
         bump_persistent(&env, &kader_key);
 
         // 2. Patient enrolled.
         let patient_key = DataKey::Patient(visit.patient.clone());
-        let mut record: PatientRecord =
-            storage.get(&patient_key).ok_or(Error::PatientNotEnrolled)?;
+        let mut record: PatientRecord = persistent
+            .get(&patient_key)
+            .ok_or(Error::PatientNotEnrolled)?;
         bump_persistent(&env, &patient_key);
 
         // 3. Nonce unused.
         let used_key = DataKey::Used(visit.nonce.clone());
-        if storage.has(&used_key) {
+        if persistent.has(&used_key) {
             return Err(Error::NonceUsed);
         }
 
-        // 4. authenticatorData is bound to our relying party.
-        if auth_data.len() < AUTH_DATA_MIN_LEN
-            || auth_data.slice(0..32) != Bytes::from(&config.rp_id_hash)
-        {
-            return Err(Error::BadRpId);
+        // 4. Today's beacon: the card cannot have signed before today began.
+        let day = today(&env);
+        let beacon: Option<BytesN<32>> = env.storage().temporary().get(&DataKey::Beacon(day));
+        if beacon.as_ref() != Some(&visit.beacon) {
+            return Err(Error::BadBeacon);
         }
 
-        // 5. User present (the card was tapped). UV is deliberately not required:
-        //    Android cannot do user verification over NFC.
-        if auth_data.get_unchecked(32) & FLAG_USER_PRESENT == 0 {
-            return Err(Error::UserNotPresent);
+        // 5. One paid visit per patient per day.
+        let day_key = DataKey::PaidToday(PatientDay {
+            patient: visit.patient.clone(),
+            day,
+        });
+        if env.storage().temporary().has(&day_key) {
+            return Err(Error::DailyLimit);
         }
 
-        // 6. clientDataJSON is a webauthn.get over this visit's challenge.
-        let challenge = compute_challenge(&env, &visit);
-        if !client_data_matches(&env, &client_data_json, &challenge) {
-            return Err(Error::BadClientData);
-        }
+        // 6-10. The card's assertion over this visit.
+        let challenge = compute_challenge(&env, &Statement::Visit(visit.clone()));
+        let counter_advanced = webauthn::verify(
+            &env,
+            &config.rp_id_hash,
+            &mut record,
+            &challenge,
+            &auth_data,
+            &client_data_json,
+            &sig,
+        )?;
 
-        // 7. Signature counter must increase when the authenticator uses one.
-        let counter = u32::from_be_bytes([
-            auth_data.get_unchecked(33),
-            auth_data.get_unchecked(34),
-            auth_data.get_unchecked(35),
-            auth_data.get_unchecked(36),
-        ]);
-        let counter_advanced = counter > 0;
-        if counter_advanced {
-            if counter <= record.counter {
-                return Err(Error::CounterNotIncreasing);
-            }
-            record.counter = counter;
-        }
+        // 11. Today's tariff in token units, covered by unreserved funds.
+        let total = fiat_amount(&env, &config, config.policy.tariff_fiat)?;
+        ensure_available(&env, &config, total)?;
 
-        // 8. WebAuthn signature: ECDSA P-256 over authData || sha256(clientDataJSON).
-        //    Panics (aborting the whole transaction) if the signature is invalid.
-        let mut signed = auth_data.clone();
-        signed.append(&Bytes::from(env.crypto().sha256(&client_data_json)));
-        let digest = env.crypto().sha256(&signed);
-        env.crypto().secp256r1_verify(&record.pubkey, &digest, &sig);
-
-        // 9. Effects, then the transfer. Returning an error rolls all of this back,
-        //    so a failed transfer leaves the nonce unused. The token's own error
-        //    codes would otherwise surface under our numbering, hence try_transfer.
-        storage.set(&used_key, &true);
+        // Effects. Any error below rolls all of them back.
+        persistent.set(&used_key, &true);
         bump_persistent(&env, &used_key);
         if counter_advanced {
-            storage.set(&patient_key, &record);
+            persistent.set(&patient_key, &record);
         }
-        let transfer = TokenClient::new(&env, &config.token).try_transfer(
-            &env.current_contract_address(),
-            &visit.kader,
-            &config.tariff,
+        env.storage().temporary().set(&day_key, &true);
+        env.storage()
+            .temporary()
+            .extend_ttl(&day_key, TEMPORARY_TTL, TEMPORARY_TTL);
+        let visits_key = DataKey::Visits(PatientKader {
+            patient: visit.patient.clone(),
+            kader: visit.kader.clone(),
+        });
+        let visits: u32 = persistent.get(&visits_key).unwrap_or(0);
+        persistent.set(&visits_key, &(visits + 1));
+        bump_persistent(&env, &visits_key);
+
+        let policy = &config.policy;
+        let upfront = total * policy.upfront_bps as i128 / BPS as i128;
+        let held = total - upfront;
+        // The draw comes from the network's PRNG at execution time, so
+        // simulation does not reveal it. It is always made and stored as a bool:
+        // both outcomes write the same keys and bytes, so resource limits set at
+        // simulation cannot be tuned to make one outcome fail.
+        let draw = env.prng().gen_range::<u64>(0..BPS as u64);
+        let audit = draw < policy.audit_rate_bps as u64;
+        let due = env.ledger().timestamp() + policy.audit_window;
+        let payout_key = DataKey::Payout(visit.nonce.clone());
+        persistent.set(
+            &payout_key,
+            &Payout {
+                kader: visit.kader.clone(),
+                patient: visit.patient.clone(),
+                held,
+                due,
+                audit,
+                status: PayoutStatus::Open,
+            },
         );
-        if !matches!(transfer, Ok(Ok(()))) {
-            return Err(Error::TransferFailed);
-        }
+        bump_persistent(&env, &payout_key);
+        set_reserved(&env, reserved(&env) + held);
+        pay(&env, &config, &visit.kader, upfront)?;
+
         VisitPaid {
             kader: visit.kader,
             patient: visit.patient,
             service: visit.service,
-            amount: config.tariff,
+            nonce: visit.nonce,
+            total,
+            upfront,
+            held,
+            audit,
         }
         .publish(&env);
-        Ok(config.tariff)
+        Ok(PaidVisit {
+            total,
+            upfront,
+            held,
+            due,
+        })
+    }
+
+    // ------------------------------------------------------------- audits
+
+    /// The 32 bytes the patient's card signs for an audit possession check.
+    pub fn audit_challenge(env: Env, visit_nonce: BytesN<16>, auditor: Address) -> BytesN<32> {
+        compute_challenge(
+            &env,
+            &Statement::Audit(AuditCheck {
+                visit_nonce,
+                auditor,
+            }),
+        )
+    }
+
+    /// A registered auditor, with the patient, obtains a fresh tap from the
+    /// patient's card. Releases the held share to the kader.
+    pub fn pass_audit(
+        env: Env,
+        visit_nonce: BytesN<16>,
+        auditor: Address,
+        auth_data: Bytes,
+        client_data_json: Bytes,
+        sig: BytesN<64>,
+    ) -> Result<i128, Error> {
+        let config = load_config(&env);
+        bump_instance(&env);
+        if !has_flag(&env, &DataKey::Auditor(auditor.clone())) {
+            return Err(Error::AuditorNotRegistered);
+        }
+        auditor.require_auth();
+        let persistent = env.storage().persistent();
+        let payout_key = DataKey::Payout(visit_nonce.clone());
+        let mut payout: Payout = persistent.get(&payout_key).ok_or(Error::PayoutNotFound)?;
+        if payout.status != PayoutStatus::Open || !payout.audit {
+            return Err(Error::NotSettleable);
+        }
+        if env.ledger().timestamp() > payout.due {
+            return Err(Error::AuditWindowClosed);
+        }
+        let patient_key = DataKey::Patient(payout.patient.clone());
+        let mut record: PatientRecord = persistent
+            .get(&patient_key)
+            .ok_or(Error::PatientNotEnrolled)?;
+        let challenge = compute_challenge(
+            &env,
+            &Statement::Audit(AuditCheck {
+                visit_nonce: visit_nonce.clone(),
+                auditor: auditor.clone(),
+            }),
+        );
+        if webauthn::verify(
+            &env,
+            &config.rp_id_hash,
+            &mut record,
+            &challenge,
+            &auth_data,
+            &client_data_json,
+            &sig,
+        )? {
+            persistent.set(&patient_key, &record);
+        }
+        let amount = payout.held;
+        payout.status = PayoutStatus::Released;
+        persistent.set(&payout_key, &payout);
+        set_reserved(&env, reserved(&env) - amount);
+        pay(&env, &config, &payout.kader, amount)?;
+        AuditPassed {
+            auditor,
+            nonce: visit_nonce.clone(),
+        }
+        .publish(&env);
+        PayoutReleased {
+            kader: payout.kader,
+            nonce: visit_nonce,
+            amount,
+        }
+        .publish(&env);
+        Ok(amount)
+    }
+
+    /// A registered auditor records a failed possession check. The held share
+    /// returns to the program.
+    pub fn fail_audit(env: Env, visit_nonce: BytesN<16>, auditor: Address) -> Result<(), Error> {
+        bump_instance(&env);
+        if !has_flag(&env, &DataKey::Auditor(auditor.clone())) {
+            return Err(Error::AuditorNotRegistered);
+        }
+        auditor.require_auth();
+        let payout_key = DataKey::Payout(visit_nonce.clone());
+        let mut payout: Payout = env
+            .storage()
+            .persistent()
+            .get(&payout_key)
+            .ok_or(Error::PayoutNotFound)?;
+        if payout.status != PayoutStatus::Open || !payout.audit {
+            return Err(Error::NotSettleable);
+        }
+        payout.status = PayoutStatus::Failed;
+        env.storage().persistent().set(&payout_key, &payout);
+        set_reserved(&env, reserved(&env) - payout.held);
+        AuditFailed {
+            nonce: visit_nonce,
+            expired: false,
+            amount: payout.held,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Anyone, after the audit window: releases a held share that was not drawn
+    /// for audit, or fails an audit that never happened.
+    pub fn settle(env: Env, visit_nonce: BytesN<16>) -> Result<PayoutStatus, Error> {
+        let config = load_config(&env);
+        bump_instance(&env);
+        let payout_key = DataKey::Payout(visit_nonce.clone());
+        let mut payout: Payout = env
+            .storage()
+            .persistent()
+            .get(&payout_key)
+            .ok_or(Error::PayoutNotFound)?;
+        if payout.status != PayoutStatus::Open || env.ledger().timestamp() <= payout.due {
+            return Err(Error::NotSettleable);
+        }
+        set_reserved(&env, reserved(&env) - payout.held);
+        if payout.audit {
+            payout.status = PayoutStatus::Failed;
+            env.storage().persistent().set(&payout_key, &payout);
+            AuditFailed {
+                nonce: visit_nonce,
+                expired: true,
+                amount: payout.held,
+            }
+            .publish(&env);
+        } else {
+            payout.status = PayoutStatus::Released;
+            env.storage().persistent().set(&payout_key, &payout);
+            pay(&env, &config, &payout.kader, payout.held)?;
+            PayoutReleased {
+                kader: payout.kader,
+                nonce: visit_nonce,
+                amount: payout.held,
+            }
+            .publish(&env);
+        }
+        Ok(payout.status)
+    }
+
+    // ------------------------------------------------------------ outcomes
+
+    /// A registered clinician attests a treatment outcome for a patient. Pays
+    /// the one-time bonus to `kader`, who must have enough paid visits with
+    /// this patient.
+    pub fn attest_outcome(
+        env: Env,
+        clinician: Address,
+        patient: BytesN<32>,
+        kader: Address,
+        outcome: u32,
+    ) -> Result<i128, Error> {
+        let config = load_config(&env);
+        bump_instance(&env);
+        if !has_flag(&env, &DataKey::Clinician(clinician.clone())) {
+            return Err(Error::ClinicianNotRegistered);
+        }
+        clinician.require_auth();
+        if outcome != OUTCOME_CURED && outcome != OUTCOME_TREATMENT_COMPLETED {
+            return Err(Error::InvalidOutcome);
+        }
+        let persistent = env.storage().persistent();
+        if !persistent.has(&DataKey::Patient(patient.clone())) {
+            return Err(Error::PatientNotEnrolled);
+        }
+        if !has_flag(&env, &DataKey::Kader(kader.clone())) {
+            return Err(Error::KaderNotRegistered);
+        }
+        let bonus_key = DataKey::Bonus(patient.clone());
+        if persistent.has(&bonus_key) {
+            return Err(Error::BonusAlreadyPaid);
+        }
+        let visits: u32 = persistent
+            .get(&DataKey::Visits(PatientKader {
+                patient: patient.clone(),
+                kader: kader.clone(),
+            }))
+            .unwrap_or(0);
+        if visits == 0 || visits < config.policy.min_visits_for_bonus {
+            return Err(Error::NotEligible);
+        }
+        let amount = if config.policy.bonus_fiat > 0 {
+            fiat_amount(&env, &config, config.policy.bonus_fiat)?
+        } else {
+            0
+        };
+        ensure_available(&env, &config, amount)?;
+        persistent.set(&bonus_key, &outcome);
+        bump_persistent(&env, &bonus_key);
+        pay(&env, &config, &kader, amount)?;
+        OutcomeAttested {
+            clinician,
+            patient,
+            kader,
+            outcome,
+            amount,
+        }
+        .publish(&env);
+        Ok(amount)
+    }
+
+    // --------------------------------------------------------------- views
+
+    /// Today's tariff in token units at the oracle's current price.
+    pub fn quote(env: Env) -> Result<i128, Error> {
+        let config = load_config(&env);
+        fiat_amount(&env, &config, config.policy.tariff_fiat)
+    }
+
+    pub fn today(env: Env) -> u64 {
+        today(&env)
+    }
+
+    /// Today's beacon, if the operator posted one.
+    pub fn beacon(env: Env) -> Option<BytesN<32>> {
+        env.storage().temporary().get(&DataKey::Beacon(today(&env)))
     }
 
     pub fn get_patient(env: Env, patient: BytesN<32>) -> Option<PatientRecord> {
         env.storage().persistent().get(&DataKey::Patient(patient))
     }
 
-    pub fn is_kader(env: Env, kader: Address) -> bool {
+    pub fn get_payout(env: Env, visit_nonce: BytesN<16>) -> Option<PayoutView> {
+        let payout: Payout = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Payout(visit_nonce))?;
+        Some(PayoutView {
+            kader: payout.kader,
+            patient: payout.patient,
+            held: payout.held,
+            due: payout.due,
+            status: payout.status,
+        })
+    }
+
+    /// Token units held for open payouts.
+    pub fn reserved(env: Env) -> i128 {
+        reserved(&env)
+    }
+
+    pub fn visits(env: Env, patient: BytesN<32>, kader: Address) -> u32 {
         env.storage()
             .persistent()
-            .get(&DataKey::Kader(kader))
-            .unwrap_or(false)
+            .get(&DataKey::Visits(PatientKader { patient, kader }))
+            .unwrap_or(0)
+    }
+
+    /// The outcome a clinician attested for this patient, if any.
+    pub fn outcome(env: Env, patient: BytesN<32>) -> Option<u32> {
+        env.storage().persistent().get(&DataKey::Bonus(patient))
+    }
+
+    pub fn is_kader(env: Env, kader: Address) -> bool {
+        has_flag(&env, &DataKey::Kader(kader))
+    }
+
+    pub fn is_auditor(env: Env, auditor: Address) -> bool {
+        has_flag(&env, &DataKey::Auditor(auditor))
+    }
+
+    pub fn is_clinician(env: Env, clinician: Address) -> bool {
+        has_flag(&env, &DataKey::Clinician(clinician))
     }
 
     pub fn is_used(env: Env, nonce: BytesN<16>) -> bool {
@@ -311,23 +873,76 @@ fn load_config(env: &Env) -> Config {
     env.storage().instance().get(&DataKey::Config).unwrap()
 }
 
-fn compute_challenge(env: &Env, visit: &Visit) -> BytesN<32> {
+fn today(env: &Env) -> u64 {
+    env.ledger().timestamp() / DAY_IN_SECONDS
+}
+
+fn compute_challenge(env: &Env, statement: &Statement) -> BytesN<32> {
     let mut data = env.current_contract_address().to_xdr(env);
-    data.append(&visit.clone().to_xdr(env));
+    data.append(&statement.clone().to_xdr(env));
     env.crypto().sha256(&data).into()
 }
 
-fn client_data_matches(env: &Env, client_data_json: &Bytes, challenge: &BytesN<32>) -> bool {
-    if (client_data_json.len() as usize) < CLIENT_DATA_HEAD_LEN {
-        return false;
+fn fiat_amount(env: &Env, config: &Config, fiat_amount: i128) -> Result<i128, Error> {
+    let (price, oracle_decimals) = oracle::fresh_price(
+        env,
+        &config.oracle,
+        &config.policy.fiat,
+        config.policy.max_price_age,
+    )?;
+    let token_decimals = TokenClient::new(env, &config.token).decimals();
+    let amount = oracle::fiat_to_token(fiat_amount, &price, oracle_decimals, token_decimals)?;
+    if amount <= 0 {
+        return Err(Error::PriceUnavailable);
     }
-    let mut expected = [0u8; CLIENT_DATA_HEAD_LEN];
-    let prefix_len = CLIENT_DATA_PREFIX.len();
-    expected[..prefix_len].copy_from_slice(CLIENT_DATA_PREFIX);
-    expected[prefix_len..prefix_len + b64::ENCODED_LEN]
-        .copy_from_slice(&b64::encode_32(&challenge.to_array()));
-    expected[CLIENT_DATA_HEAD_LEN - 1] = b'"';
-    client_data_json.slice(0..CLIENT_DATA_HEAD_LEN as u32) == Bytes::from_array(env, &expected)
+    Ok(amount)
+}
+
+fn reserved(env: &Env) -> i128 {
+    env.storage()
+        .instance()
+        .get(&DataKey::Reserved)
+        .unwrap_or(0)
+}
+
+fn set_reserved(env: &Env, value: i128) {
+    env.storage().instance().set(&DataKey::Reserved, &value);
+}
+
+/// The program balance not held for open payouts must cover `amount`.
+fn ensure_available(env: &Env, config: &Config, amount: i128) -> Result<(), Error> {
+    let balance = TokenClient::new(env, &config.token).balance(&env.current_contract_address());
+    if balance - reserved(env) < amount {
+        return Err(Error::InsufficientFunds);
+    }
+    Ok(())
+}
+
+/// Transfers from the program. The token's own error codes would otherwise
+/// surface under our numbering, hence `try_transfer`.
+fn pay(env: &Env, config: &Config, to: &Address, amount: i128) -> Result<(), Error> {
+    if amount <= 0 {
+        return Ok(());
+    }
+    let result = TokenClient::new(env, &config.token).try_transfer(
+        &env.current_contract_address(),
+        to,
+        &amount,
+    );
+    if !matches!(result, Ok(Ok(()))) {
+        return Err(Error::TransferFailed);
+    }
+    Ok(())
+}
+
+fn has_flag(env: &Env, key: &DataKey) -> bool {
+    env.storage().persistent().get(key).unwrap_or(false)
+}
+
+fn set_flag(env: &Env, key: DataKey) {
+    env.storage().persistent().set(&key, &true);
+    bump_persistent(env, &key);
+    bump_instance(env);
 }
 
 fn bump_instance(env: &Env) {

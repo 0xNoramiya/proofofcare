@@ -8,16 +8,22 @@ export const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 export const ENV_PATH = join(ROOT, ".env");
 export const DEPLOYMENT_PATH = join(ROOT, "deployments", "testnet.json");
 export const PATIENTS_PATH = join(ROOT, "app", "data", "patients.json");
-export const WASM_PATH = join(ROOT, "target", "wasm32v1-none", "release", "care_program.wasm");
+export const VISITS_PATH = join(ROOT, "app", "data", "visits.json");
+const WASM_DIR = join(ROOT, "target", "wasm32v1-none", "release");
+export const WASM_PATH = join(WASM_DIR, "care_program.wasm");
+export const ORACLE_WASM_PATH = join(WASM_DIR, "fx_oracle.wasm");
 export const WEB_DIST = join(ROOT, "web", "dist");
 
 /** Names of the secrets setup writes to .env. Never logged, never committed. */
 export const SECRET_NAMES = [
   "ADMIN_SECRET",
+  "OPERATOR_SECRET",
   "RELAYER_SECRET",
   "ISSUER_SECRET",
   "KADER_SECRET",
   "KADER2_SECRET",
+  "AUDITOR_SECRET",
+  "CLINICIAN_SECRET",
 ] as const;
 export type SecretName = (typeof SECRET_NAMES)[number];
 
@@ -82,10 +88,13 @@ export interface Deployment {
   origin: string;
   accounts: {
     admin: string;
+    operator: string;
     relayer: string;
     issuer: string;
     kader: string;
     kader2: string;
+    auditor: string;
+    clinician: string;
   };
   token: {
     code: string;
@@ -96,8 +105,25 @@ export interface Deployment {
   careProgram: {
     contractId: string;
     wasmHash: string;
-    tariff: string;
     rpIdHash: string;
+    policy: {
+      tariffFiat: string;
+      bonusFiat: string;
+      fiat: string;
+      maxPriceAge: number;
+      upfrontBps: number;
+      auditRateBps: number;
+      auditWindow: number;
+      minVisitsForBonus: number;
+    };
+  };
+  fxOracle: {
+    contractId: string;
+    wasmHash: string;
+    base: string;
+    decimals: number;
+    /** The rate posted at setup. */
+    rate: { usdIdr: number; date: string; source: string; price: string; postedTx: string };
   };
   /** Setup transactions, by step. */
   transactions: Record<string, string>;
@@ -110,12 +136,24 @@ export interface DemoRecord {
   patientHandle: string;
   enrollTx: string;
   visitTx: string;
+  /** The tariff in TUSD stroops at the oracle price, and the share paid at once. */
   amount: string;
+  upfront: string;
   kaderBalanceBefore: string;
   kaderBalanceAfter: string;
   replayRejectedTx?: string;
   replayError: string;
   swappedKaderError: string;
+  beaconError: string;
+  dailyLimitError: string;
+  /** Visits paid while drawing the audit lottery, with the draw for each. */
+  lottery: Array<{ visitTx: string; audit: boolean }>;
+  auditPassedTx?: string;
+  auditExpiredTx?: string;
+  heldReleasedTx?: string;
+  bonusTx?: string;
+  bonusAmount?: string;
+  reflector?: { programId: string; deployTx: string; quote: string; eurPrice: string; priceTimestamp: number };
 }
 
 export function readDeployment(): Deployment {

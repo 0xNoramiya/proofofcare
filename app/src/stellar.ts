@@ -6,6 +6,7 @@ import {
   TransactionBuilder,
   contract,
   rpc,
+  scValToNative,
   xdr,
   type Transaction,
 } from "@stellar/stellar-sdk";
@@ -104,6 +105,8 @@ export interface TxOutcome {
   hash: string;
   ledger: number;
   returnValue?: xdr.ScVal;
+  /** Contract events emitted by the (single) operation. */
+  events: xdr.ContractEvent[];
 }
 
 /** Sends a signed transaction and waits for it to be applied. Throws TxError on failure. */
@@ -122,7 +125,12 @@ export async function submit(server: rpc.Server, tx: Transaction): Promise<TxOut
   for (;;) {
     const got = await server.getTransaction(sent.hash);
     if (got.status === rpc.Api.GetTransactionStatus.SUCCESS) {
-      return { hash: sent.hash, ledger: got.ledger, returnValue: got.returnValue };
+      return {
+        hash: sent.hash,
+        ledger: got.ledger,
+        returnValue: got.returnValue,
+        events: got.events?.contractEventsXdr?.flat() ?? [],
+      };
     }
     if (got.status === rpc.Api.GetTransactionStatus.FAILED) {
       const text = diagnosticErrorText(got);
@@ -220,6 +228,7 @@ export interface Visit {
   kader: string;
   service: number;
   nonce: Buffer;
+  beacon: Buffer;
 }
 
 export interface PatientRecord {
@@ -228,29 +237,95 @@ export interface PatientRecord {
   counter: number;
 }
 
+export interface Policy {
+  tariff_fiat: bigint;
+  bonus_fiat: bigint;
+  fiat: string;
+  max_price_age: bigint;
+  upfront_bps: number;
+  audit_rate_bps: number;
+  audit_window: bigint;
+  min_visits_for_bonus: number;
+}
+
 export interface ProgramConfig {
   admin: string;
+  operator: string;
   token: string;
+  oracle: string;
   rp_id_hash: Buffer;
-  tariff: bigint;
+  policy: Policy;
+}
+
+export type PayoutStatusName = "Open" | "Released" | "Failed";
+
+/** The public view of a held payout. The audit draw is only in the VisitPaid event. */
+export interface PayoutView {
+  kader: string;
+  patient: Buffer;
+  held: bigint;
+  due: bigint;
+  status: { tag: PayoutStatusName };
+}
+
+export interface PaidVisit {
+  total: bigint;
+  upfront: bigint;
+  held: bigint;
+  due: bigint;
+}
+
+/** SEP-40 asset identifier. */
+export type OracleAsset = { tag: "Other"; values: [string] } | { tag: "Stellar"; values: [string] };
+
+export interface PriceData {
+  price: bigint;
+  timestamp: bigint;
 }
 
 type Call<T> = Promise<contract.AssembledTransaction<T>>;
 type Opts = contract.MethodOptions;
+type Wasm = { auth_data: Buffer; client_data_json: Buffer; sig: Buffer };
 
 export interface CareProgram {
   register_kader(args: { kader: string }, opts?: Opts): Call<null>;
+  register_auditor(args: { auditor: string }, opts?: Opts): Call<null>;
+  register_clinician(args: { clinician: string }, opts?: Opts): Call<null>;
   enroll(args: { patient: Buffer; pubkey: Buffer; cred_id: Buffer }, opts?: Opts): Call<contract.Result<void>>;
+  post_beacon(args: { value: Buffer }, opts?: Opts): Call<contract.Result<bigint>>;
   challenge(args: { visit: Visit }, opts?: Opts): Call<Buffer>;
-  record_visit(
-    args: { visit: Visit; auth_data: Buffer; client_data_json: Buffer; sig: Buffer },
+  record_visit(args: { visit: Visit } & Wasm, opts?: Opts): Call<contract.Result<PaidVisit>>;
+  audit_challenge(args: { visit_nonce: Buffer; auditor: string }, opts?: Opts): Call<Buffer>;
+  pass_audit(args: { visit_nonce: Buffer; auditor: string } & Wasm, opts?: Opts): Call<contract.Result<bigint>>;
+  fail_audit(args: { visit_nonce: Buffer; auditor: string }, opts?: Opts): Call<contract.Result<void>>;
+  settle(args: { visit_nonce: Buffer }, opts?: Opts): Call<contract.Result<{ tag: PayoutStatusName }>>;
+  attest_outcome(
+    args: { clinician: string; patient: Buffer; kader: string; outcome: number },
     opts?: Opts,
   ): Call<contract.Result<bigint>>;
+  quote(opts?: Opts): Call<contract.Result<bigint>>;
+  today(opts?: Opts): Call<bigint>;
+  beacon(opts?: Opts): Call<Buffer | undefined>;
   get_patient(args: { patient: Buffer }, opts?: Opts): Call<PatientRecord | undefined>;
+  get_payout(args: { visit_nonce: Buffer }, opts?: Opts): Call<PayoutView | undefined>;
+  reserved(opts?: Opts): Call<bigint>;
+  visits(args: { patient: Buffer; kader: string }, opts?: Opts): Call<number>;
+  outcome(args: { patient: Buffer }, opts?: Opts): Call<number | undefined>;
   is_kader(args: { kader: string }, opts?: Opts): Call<boolean>;
+  is_auditor(args: { auditor: string }, opts?: Opts): Call<boolean>;
+  is_clinician(args: { clinician: string }, opts?: Opts): Call<boolean>;
   is_used(args: { nonce: Buffer }, opts?: Opts): Call<boolean>;
   config(opts?: Opts): Call<ProgramConfig>;
 }
+
+export interface FxOracle {
+  set_price(args: { asset: OracleAsset; price: bigint }, opts?: Opts): Call<contract.Result<bigint>>;
+  lastprice(args: { asset: OracleAsset }, opts?: Opts): Call<PriceData | undefined>;
+  decimals(opts?: Opts): Call<number>;
+  base(opts?: Opts): Call<OracleAsset>;
+}
+
+export const fiatAsset = (symbol: string): OracleAsset => ({ tag: "Other", values: [symbol] });
 
 export interface Token {
   balance(args: { id: string }, opts?: Opts): Call<bigint>;
@@ -280,6 +355,26 @@ export async function tokenClient(contractId: string, signer?: Keypair) {
   return contract.Client.from<Token>(clientOptions(contractId, signer));
 }
 
+export async function oracleClient(contractId: string, signer?: Keypair) {
+  return contract.Client.from<FxOracle>(clientOptions(contractId, signer));
+}
+
+/** Unwraps a contract `Result`. Failed calls normally stop earlier, at simulation. */
+export function unwrap<T>(result: contract.Result<T>): T {
+  if (result.isOk()) return result.unwrap();
+  throw new TxError(`contract error: ${result.unwrapErr().message}`);
+}
+
+/** The decoded failure of a simulation, or undefined if it succeeded. */
+export function simulationError(
+  tx: contract.AssembledTransaction<unknown>,
+  spec?: contract.Spec,
+): DecodedError | undefined {
+  return tx.simulation && rpc.Api.isSimulationError(tx.simulation)
+    ? decodeError(tx.simulation.error, spec)
+    : undefined;
+}
+
 /** Throws a decoded TxError if simulation failed, so nothing is sent. */
 export function assertSimulated(tx: contract.AssembledTransaction<unknown>, spec?: contract.Spec): void {
   if (tx.simulation && rpc.Api.isSimulationError(tx.simulation)) {
@@ -288,21 +383,46 @@ export function assertSimulated(tx: contract.AssembledTransaction<unknown>, spec
   }
 }
 
-/** Signs and sends a simulated contract call, returning its hash and result. */
+/**
+ * Signs a simulated contract call and sends it through `submit`, so a failure
+ * carries the transaction hash and the contract error decoded with `spec`.
+ */
 export async function signAndSubmit<T>(
   tx: contract.AssembledTransaction<T>,
   spec?: contract.Spec,
-): Promise<{ hash: string; result: T }> {
+): Promise<{ hash: string; result: T; events: xdr.ContractEvent[] }> {
   assertSimulated(tx, spec);
   try {
-    const sent = await tx.signAndSend();
-    const hash = sent.sendTransactionResponse?.hash ?? sent.getTransactionResponse?.txHash;
-    if (!hash) throw new Error("no transaction hash returned");
-    return { hash, result: sent.result };
+    await tx.sign();
   } catch (err) {
-    if (err instanceof TxError) throw err;
     throw new TxError(errorText(err), undefined, decodeError(err, spec));
   }
+  if (!tx.signed) throw new TxError("transaction was not signed");
+  try {
+    const out = await submit(rpcServer(), tx.signed);
+    const result = (out.returnValue ? tx.options.parseResultXdr(out.returnValue) : undefined) as T;
+    return { hash: out.hash, result, events: out.events };
+  } catch (err) {
+    if (err instanceof TxError) {
+      throw new TxError(err.message, err.hash, err.decoded ? decodeError(err.decoded.detail, spec) : undefined);
+    }
+    throw new TxError(errorText(err), undefined, decodeError(err, spec));
+  }
+}
+
+/** The audit draw of a paid visit, read from its `VisitPaid` event. */
+export function visitDrawnForAudit(events: xdr.ContractEvent[], contractId: string): boolean {
+  for (const event of events) {
+    const id = event.contractId;
+    if (!id || Address.contract(Buffer.from(id.value)).toString() !== contractId) continue;
+    const { topics, data } = event.body.v0;
+    const name = topics[0];
+    if (name?.type === "scvSymbol" && name.value === "visit_paid") {
+      const fields = scValToNative(data) as { audit?: unknown };
+      if (typeof fields.audit === "boolean") return fields.audit;
+    }
+  }
+  throw new Error("no VisitPaid event in the transaction");
 }
 
 export function contractIdFromReturn(value: xdr.ScVal | undefined): string {

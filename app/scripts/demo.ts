@@ -1,113 +1,194 @@
 // `make demo`: the whole flow, headless, against a fresh testnet deployment.
-// A software authenticator stands in for the patient's card; no hardware needed.
+// Software authenticators stand in for the patients' cards; no hardware needed.
 //
 //  1. setup (fresh keys and contracts)
-//  2. enroll a software-authenticator patient
-//  3. visit: challenge, sign, record_visit; the kader's balance must rise by the tariff
-//  4. replay the same payload: expect NonceUsed (and submit it on-chain for a failed tx hash)
-//  5. swap the second kader in after signing: expect BadClientData
-//  6. summary; exit non-zero if any expectation failed
+//  2. rupiah tariff: the program's quote is Rp 50.000 at the rate posted to fx_oracle
+//  3. enroll a patient; swap the second kader in after signing: expect BadClientData
+//  4. visit: the kader gets the upfront share at once, the rest is held
+//  5. replay the same payload: expect NonceUsed (and submit it on-chain for a failed tx hash)
+//  6. a made-up beacon fails with BadBeacon; a second visit today fails with DailyLimit
+//  7. audit lottery: more patients until two visits are drawn for audit and one is not;
+//     pass one audit with a fresh card tap, let one expire, settle the unaudited one
+//  8. clinician attests an outcome: bonus paid once
+//  9. the same contract reads Reflector's testnet FX feed (EUR)
+// Exits non-zero if any expectation failed.
 import { randomBytes } from "node:crypto";
-import { keypairFromEnv, writeDeployment, type DemoRecord } from "../src/config.ts";
+import { readFileSync } from "node:fs";
+import { WASM_PATH, keypairFromEnv, writeDeployment, type DemoRecord } from "../src/config.ts";
 import {
   TxError,
   careProgramClient,
   decodeError,
   explorerContract,
   explorerTx,
+  fiatAsset,
+  oracleClient,
   resendWithoutSimulation,
+  rpcServer,
   signAndSubmit,
+  simulationError,
   tokenClient,
+  visitDrawnForAudit,
   type CareProgram,
+  type PaidVisit,
   type Visit,
 } from "../src/stellar.ts";
+import { ensureBeacon } from "../src/operator.ts";
 import { SoftwareAuthenticator, derToCompactLowS, toHex } from "../src/webauthn.ts";
-import { SERVICE_TB_VISIT, TARIFF, formatTusd } from "../src/program.ts";
-import { runSetup } from "./setup.ts";
+import {
+  OUTCOME_CURED,
+  POLICY,
+  REFLECTOR_FX_TESTNET,
+  SERVICE_TB_VISIT,
+  fiatToToken,
+  formatRupiah,
+  formatTusd,
+  splitPayout,
+} from "../src/program.ts";
+import { deployContract, policyArg, runSetup } from "./setup.ts";
 
+type Outcome = "PASS" | "FAIL" | "SKIP";
 interface Check {
   name: string;
-  pass: boolean;
+  outcome: Outcome;
   detail: string;
 }
 
 const checks: Check[] = [];
 function expectThat(name: string, pass: boolean, detail: string): void {
-  checks.push({ name, pass, detail });
-  console.log(`    ${pass ? "PASS" : "FAIL"}  ${name}: ${detail}`);
+  record(name, pass ? "PASS" : "FAIL", detail);
 }
+function record(name: string, outcome: Outcome, detail: string): void {
+  checks.push({ name, outcome, detail });
+  console.log(`    ${outcome}  ${name}: ${detail}`);
+}
+const errText = (e: { name: string; code?: number } | undefined) =>
+  e ? `${e.name}${e.code === undefined ? "" : ` (#${e.code})`}` : "simulation succeeded";
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 type RecordVisitArgs = Parameters<CareProgram["record_visit"]>[0];
+type Program = Awaited<ReturnType<typeof careProgramClient>>;
+
+interface Card {
+  patient: Buffer;
+  card: SoftwareAuthenticator;
+}
 
 async function main(): Promise<void> {
   console.log("== Proof of Care demo: fresh deployment on Stellar testnet ==\n");
   const deployment = await runSetup((line) => console.log(line));
   const { rpId, origin } = deployment;
-  const kader = deployment.accounts.kader;
-  const kader2 = deployment.accounts.kader2;
+  const { kader, kader2, auditor: auditorId, clinician: clinicianId } = deployment.accounts;
+  const programId = deployment.careProgram.contractId;
+  const server = rpcServer();
 
   const admin = keypairFromEnv("ADMIN_SECRET");
   const relayer = keypairFromEnv("RELAYER_SECRET");
-  const adminProgram = await careProgramClient(deployment.careProgram.contractId, admin);
-  const relayProgram = await careProgramClient(deployment.careProgram.contractId, relayer);
+  const adminProgram = await careProgramClient(programId, admin);
+  const relayProgram = await careProgramClient(programId, relayer);
+  const operatorProgram = await careProgramClient(programId, keypairFromEnv("OPERATOR_SECRET"));
+  const auditorProgram = await careProgramClient(programId, keypairFromEnv("AUDITOR_SECRET"));
+  const clinicianProgram = await careProgramClient(programId, keypairFromEnv("CLINICIAN_SECRET"));
   const spec = relayProgram.spec;
   const token = await tokenClient(deployment.token.contractId);
   const balanceOf = async (id: string) => (await token.balance({ id })).result;
 
-  console.log("\n[demo 1/4] Enrolling a software-authenticator patient card");
-  const card = new SoftwareAuthenticator();
-  const patient = randomBytes(32);
-  const enroll = await signAndSubmit(
-    await adminProgram.enroll({
-      patient,
-      pubkey: Buffer.from(card.publicKey),
-      cred_id: Buffer.from(card.credentialId),
-    }),
-    spec,
-  );
-  console.log(`    patient  ${toHex(patient)} (random pseudonymous handle)`);
-  console.log(`    tx ${enroll.hash}`);
-
-  console.log("\n[demo 2/4] Visit: challenge from the contract, card signs, relayer submits");
-  const visit: Visit = { patient, kader, service: SERVICE_TB_VISIT, nonce: randomBytes(16) };
-  const challenge = (await relayProgram.challenge({ visit })).result;
-  console.log(`    challenge ${toHex(challenge)} (simulated challenge(visit))`);
-  const assertion = card.getAssertion({ rpId, origin, challenge });
-  const payload: RecordVisitArgs = {
-    visit,
-    auth_data: Buffer.from(assertion.authenticatorData),
-    client_data_json: Buffer.from(assertion.clientDataJSON),
-    sig: Buffer.from(derToCompactLowS(assertion.signatureDer)),
+  const enroll = async (): Promise<Card & { tx: string }> => {
+    const card = new SoftwareAuthenticator();
+    const patient = randomBytes(32);
+    const { hash } = await signAndSubmit(
+      await adminProgram.enroll({
+        patient,
+        pubkey: Buffer.from(card.publicKey),
+        cred_id: Buffer.from(card.credentialId),
+      }),
+      spec,
+    );
+    return { patient, card, tx: hash };
   };
+  const newVisit = async (patient: Buffer, to = kader): Promise<Visit> => ({
+    patient,
+    kader: to,
+    service: SERVICE_TB_VISIT,
+    nonce: randomBytes(16),
+    beacon: (await ensureBeacon(operatorProgram)).beacon,
+  });
+  const signVisit = async (c: Card, visit: Visit, program: Program = relayProgram): Promise<RecordVisitArgs> => {
+    const challenge = (await program.challenge({ visit })).result;
+    const a = c.card.getAssertion({ rpId, origin, challenge });
+    return {
+      visit,
+      auth_data: Buffer.from(a.authenticatorData),
+      client_data_json: Buffer.from(a.clientDataJSON),
+      sig: Buffer.from(derToCompactLowS(a.signatureDer)),
+    };
+  };
+
+  // ------------------------------------------------------------ rupiah tariff
+  console.log("\n[demo 1/8] Rupiah tariff, converted by the fx_oracle");
+  const rate = deployment.fxOracle.rate;
+  const price = BigInt(rate.price);
+  const quote = (await relayProgram.quote()).result.unwrap();
+  const expectedTotal = fiatToToken(POLICY.tariffFiat, price);
+  const { upfront: expectedUpfront, held: expectedHeld } = splitPayout(expectedTotal);
+  console.log(`    rate     1 USD = ${rate.usdIdr} IDR (${rate.source}, ${rate.date})`);
+  expectThat(
+    "quote converts the rupiah tariff at the posted rate",
+    quote === expectedTotal,
+    `${formatRupiah(POLICY.tariffFiat)} = ${formatTusd(quote)}`,
+  );
+
+  // --------------------------------------------------------- enroll and swap
+  console.log("\n[demo 2/8] Enrolling a software-authenticator patient card");
+  const a = await enroll();
+  console.log(`    patient  ${toHex(a.patient)} (random pseudonymous handle)`);
+  console.log(`    tx ${a.tx}`);
+
+  console.log("\n[demo 3/8] Swapping in the second registered kader after the card signed");
+  const signedForKader = await signVisit(a, await newVisit(a.patient));
+  const swapped = await relayProgram.record_visit({
+    ...signedForKader,
+    visit: { ...signedForKader.visit, kader: kader2 },
+  });
+  const swapError = simulationError(swapped, spec);
+  expectThat("swapped kader is rejected", swapError?.name === "BadClientData", errText(swapError));
+  expectThat("second kader received nothing", (await balanceOf(kader2)) === 0n, formatTusd(await balanceOf(kader2)));
+
+  // -------------------------------------------------------------- visit, split
+  console.log("\n[demo 4/8] Visit: challenge with today's beacon, card signs, relayer submits");
+  const payload = await signVisit(a, await newVisit(a.patient));
   const before = await balanceOf(kader);
+  const reservedBefore = (await relayProgram.reserved()).result;
   const visitTx = await relayProgram.record_visit(payload);
   const paid = await signAndSubmit(visitTx, spec);
+  const paidVisit: PaidVisit = paid.result.unwrap();
+  const drawnA = visitDrawnForAudit(paid.events, programId);
   const after = await balanceOf(kader);
   console.log(`    tx ${paid.hash}`);
   console.log(`    ${explorerTx(paid.hash)}`);
   console.log(`    kader balance ${formatTusd(before)} -> ${formatTusd(after)}`);
+  console.log(`    drawn for audit: ${drawnA ? "yes" : "no"} (from the VisitPaid event)`);
   expectThat(
-    "visit pays the kader exactly the tariff",
-    after - before === TARIFF,
-    `+${formatTusd(after - before)}`,
+    "visit pays the upfront share at once",
+    after - before === expectedUpfront && paidVisit.upfront === expectedUpfront,
+    `+${formatTusd(after - before)} (${POLICY.upfrontBps / 100}% of ${formatTusd(expectedTotal)})`,
+  );
+  expectThat(
+    "the rest is held in the program",
+    paidVisit.held === expectedHeld && (await relayProgram.reserved()).result - reservedBefore === expectedHeld,
+    `${formatTusd(paidVisit.held)} reserved until the audit window ends`,
   );
   expectThat(
     "nonce is marked used",
-    (await relayProgram.is_used({ nonce: visit.nonce })).result === true,
-    `is_used(${toHex(visit.nonce)})`,
+    (await relayProgram.is_used({ nonce: payload.visit.nonce })).result === true,
+    `is_used(${toHex(payload.visit.nonce)})`,
   );
 
-  console.log("\n[demo 3/4] Replaying the same signed payload");
+  // ------------------------------------------------------------------ replay
+  console.log("\n[demo 5/8] Replaying the same signed payload");
   const replay = await relayProgram.record_visit(payload);
-  const replayError =
-    replay.simulation && "error" in replay.simulation
-      ? decodeError(replay.simulation.error, spec)
-      : undefined;
-  expectThat(
-    "replay is rejected in simulation",
-    replayError?.name === "NonceUsed",
-    replayError ? `${replayError.name} (#${replayError.code})` : "simulation succeeded",
-  );
+  const replayError = simulationError(replay, spec);
+  expectThat("replay is rejected in simulation", replayError?.name === "NonceUsed", errText(replayError));
   let replayRejectedTx: string | undefined;
   if (visitTx.built) {
     const failed = await resendWithoutSimulation(relayer, visitTx.built);
@@ -120,62 +201,234 @@ async function main(): Promise<void> {
     expectThat(
       "replay submitted on-chain fails with NonceUsed",
       onChain?.name === "NonceUsed",
-      onChain ? `txFailed, ${onChain.name} (#${onChain.code}) in diagnostic events` : failed.message,
+      onChain ? `txFailed, ${errText(onChain)} in diagnostic events` : failed.message,
     );
   }
+  expectThat("kader was paid only once", (await balanceOf(kader)) === after, formatTusd(await balanceOf(kader)));
+
+  // ------------------------------------------------------ beacon, daily limit
+  console.log("\n[demo 6/8] Daily beacon and one paid visit per patient per day");
+  const b = await enroll();
+  const madeUp = await signVisit(b, { ...(await newVisit(b.patient)), beacon: randomBytes(32) });
+  const beaconError = simulationError(await relayProgram.record_visit(madeUp), spec);
   expectThat(
-    "kader was paid only once",
-    (await balanceOf(kader)) === after,
-    formatTusd(await balanceOf(kader)),
+    "a visit without today's beacon is rejected",
+    beaconError?.name === "BadBeacon",
+    `${errText(beaconError)}: a card cannot sign visits ahead of the day`,
+  );
+  const again = await signVisit(a, await newVisit(a.patient));
+  const dailyError = simulationError(await relayProgram.record_visit(again), spec);
+  expectThat(
+    "a second visit for the same patient today is rejected",
+    dailyError?.name === "DailyLimit",
+    errText(dailyError),
   );
 
-  console.log("\n[demo 4/4] Swapping in the second registered kader after the card signed");
-  const signed: Visit = { patient, kader, service: SERVICE_TB_VISIT, nonce: randomBytes(16) };
-  const signedChallenge = (await relayProgram.challenge({ visit: signed })).result;
-  const second = card.getAssertion({ rpId, origin, challenge: signedChallenge });
-  const swapped = await relayProgram.record_visit({
-    visit: { ...signed, kader: kader2 },
-    auth_data: Buffer.from(second.authenticatorData),
-    client_data_json: Buffer.from(second.clientDataJSON),
-    sig: Buffer.from(derToCompactLowS(second.signatureDer)),
-  });
-  const swapError =
-    swapped.simulation && "error" in swapped.simulation
-      ? decodeError(swapped.simulation.error, spec)
-      : undefined;
-  expectThat(
-    "swapped kader is rejected",
-    swapError?.name === "BadClientData",
-    swapError ? `${swapError.name} (#${swapError.code})` : "simulation succeeded",
+  // ------------------------------------------------------------ audit lottery
+  console.log("\n[demo 7/8] Audit lottery, possession check and settlement");
+  const draws: Array<{ card: Card; nonce: Buffer; held: bigint; tx: string; audit: boolean }> = [
+    { card: a, nonce: payload.visit.nonce, held: paidVisit.held, tx: paid.hash, audit: drawnA },
+  ];
+  const lotteryPatients = [b];
+  const enough = () =>
+    draws.filter((d) => d.audit).length >= 2 && draws.some((d) => !d.audit);
+  for (let i = 0; !enough() && i < 12; i++) {
+    const c = lotteryPatients.shift() ?? (await enroll());
+    const args = await signVisit(c, await newVisit(c.patient));
+    const out = await signAndSubmit(await relayProgram.record_visit(args), spec);
+    const audit = visitDrawnForAudit(out.events, programId);
+    draws.push({ card: c, nonce: args.visit.nonce, held: out.result.unwrap().held, tx: out.hash, audit });
+    console.log(`    visit ${draws.length}: ${audit ? "drawn for audit" : "not drawn"}  tx ${out.hash}`);
+  }
+  const audited = draws.filter((d) => d.audit);
+  const unaudited = draws.filter((d) => !d.audit);
+  const rateText = `${audited.length} of ${draws.length} drawn at ${POLICY.auditRateBps / 100}%`;
+  expectThat("the lottery draws some visits for audit and not others", enough(), rateText);
+
+  let auditPassedTx: string | undefined;
+  let auditExpiredTx: string | undefined;
+  let heldReleasedTx: string | undefined;
+  if (enough()) {
+    const [toPass, toExpire] = audited as [(typeof audited)[0], (typeof audited)[0]];
+    const toRelease = unaudited[0]!;
+
+    const early = simulationError(await relayProgram.settle({ visit_nonce: toRelease.nonce }), spec);
+    expectThat("held share cannot be settled before the window ends", early?.name === "NotSettleable", errText(early));
+
+    // The auditor meets the patient, who taps the same card again over a
+    // challenge naming this visit and this auditor.
+    const auditChallenge = (await auditorProgram.audit_challenge({ visit_nonce: toPass.nonce, auditor: auditorId }))
+      .result;
+    const tap = toPass.card.card.getAssertion({ rpId, origin, challenge: auditChallenge });
+    const kaderBeforeAudit = await balanceOf(kader);
+    const passed = await signAndSubmit(
+      await auditorProgram.pass_audit({
+        visit_nonce: toPass.nonce,
+        auditor: auditorId,
+        auth_data: Buffer.from(tap.authenticatorData),
+        client_data_json: Buffer.from(tap.clientDataJSON),
+        sig: Buffer.from(derToCompactLowS(tap.signatureDer)),
+      }),
+      spec,
+    );
+    auditPassedTx = passed.hash;
+    console.log(`    audit passed tx ${passed.hash}`);
+    expectThat(
+      "a passed possession check releases the held share",
+      (await balanceOf(kader)) - kaderBeforeAudit === toPass.held,
+      `+${formatTusd(toPass.held)}`,
+    );
+
+    console.log(`    waiting for the ${POLICY.auditWindow} s audit window of the other visits to end`);
+    const deadline = Date.now() + (POLICY.auditWindow + 180) * 1000;
+    for (;;) {
+      const [x, y] = await Promise.all([
+        relayProgram.settle({ visit_nonce: toExpire.nonce }),
+        relayProgram.settle({ visit_nonce: toRelease.nonce }),
+      ]);
+      if (!simulationError(x, spec) && !simulationError(y, spec)) break;
+      if (Date.now() > deadline) throw new Error("audit window did not end in time");
+      await sleep(10_000);
+    }
+    const kaderBeforeSettle = await balanceOf(kader);
+    const reservedBeforeSettle = (await relayProgram.reserved()).result;
+    const expired = await signAndSubmit(await relayProgram.settle({ visit_nonce: toExpire.nonce }), spec);
+    auditExpiredTx = expired.hash;
+    console.log(`    expired audit settled tx ${expired.hash}`);
+    expectThat(
+      "an audit nobody passed returns the held share to the program",
+      expired.result.unwrap().tag === "Failed" &&
+        (await balanceOf(kader)) === kaderBeforeSettle &&
+        reservedBeforeSettle - (await relayProgram.reserved()).result === toExpire.held,
+      `Failed, ${formatTusd(toExpire.held)} unreserved, kader +0`,
+    );
+    const released = await signAndSubmit(await relayProgram.settle({ visit_nonce: toRelease.nonce }), spec);
+    heldReleasedTx = released.hash;
+    console.log(`    held share settled tx ${released.hash}`);
+    expectThat(
+      "anyone can settle an unaudited visit after the window",
+      released.result.unwrap().tag === "Released" && (await balanceOf(kader)) - kaderBeforeSettle === toRelease.held,
+      `Released, kader +${formatTusd(toRelease.held)} (relayer submitted it)`,
+    );
+  }
+
+  // ------------------------------------------------------------ outcome bonus
+  console.log("\n[demo 8/8] Clinician attests a treatment outcome");
+  const expectedBonus = fiatToToken(POLICY.bonusFiat, price);
+  const kaderBeforeBonus = await balanceOf(kader);
+  const bonus = await signAndSubmit(
+    await clinicianProgram.attest_outcome({
+      clinician: clinicianId,
+      patient: a.patient,
+      kader,
+      outcome: OUTCOME_CURED,
+    }),
+    spec,
   );
-  expectThat("second kader received nothing", (await balanceOf(kader2)) === 0n, formatTusd(await balanceOf(kader2)));
+  console.log(`    tx ${bonus.hash}`);
+  expectThat(
+    "outcome bonus is paid to the kader who made the visits",
+    (await balanceOf(kader)) - kaderBeforeBonus === expectedBonus,
+    `${formatRupiah(POLICY.bonusFiat)} = +${formatTusd(expectedBonus)}`,
+  );
+  const twice = simulationError(
+    await clinicianProgram.attest_outcome({ clinician: clinicianId, patient: a.patient, kader, outcome: OUTCOME_CURED }),
+    spec,
+  );
+  expectThat("the bonus is paid once per patient", twice?.name === "BonusAlreadyPaid", errText(twice));
+  const notEligible = simulationError(
+    await clinicianProgram.attest_outcome({
+      clinician: clinicianId,
+      patient: b.patient,
+      kader: kader2,
+      outcome: OUTCOME_CURED,
+    }),
+    spec,
+  );
+  expectThat(
+    "a kader without paid visits for the patient gets no bonus",
+    notEligible?.name === "NotEligible",
+    errText(notEligible),
+  );
+
+  // ---------------------------------------------------- Reflector compatibility
+  console.log("\n[extra] The same contract reading Reflector's testnet FX feed (SEP-40)");
+  let reflector: DemoRecord["reflector"];
+  try {
+    const wasm = readFileSync(WASM_PATH);
+    const deployed = await deployContract(server, admin, wasm, Buffer.from(deployment.careProgram.wasmHash, "hex"), {
+      admin: admin.publicKey(),
+      operator: admin.publicKey(),
+      token: deployment.token.contractId,
+      oracle: REFLECTOR_FX_TESTNET,
+      rp_id_hash: Buffer.from(deployment.careProgram.rpIdHash, "hex"),
+      policy: policyArg({ fiat: "EUR", tariffFiat: 3n, bonusFiat: 0n, maxPriceAge: 900 }),
+    });
+    console.log(`    program  ${deployed.contractId} (oracle ${REFLECTOR_FX_TESTNET}, tariff 3 EUR)`);
+    console.log(`    tx ${deployed.tx}`);
+    const eur = (await (await oracleClient(REFLECTOR_FX_TESTNET)).lastprice({ asset: fiatAsset("EUR") })).result;
+    const q = await (await careProgramClient(deployed.contractId)).quote();
+    const qError = simulationError(q, spec);
+    if (!eur || qError?.name === "StalePrice" || qError?.name === "PriceUnavailable") {
+      record("care_program quotes from Reflector", "SKIP", `Reflector has no fresh EUR price: ${errText(qError)}`);
+    } else {
+      const value = q.result.unwrap();
+      reflector = {
+        programId: deployed.contractId,
+        deployTx: deployed.tx,
+        quote: value.toString(),
+        eurPrice: eur.price.toString(),
+        priceTimestamp: Number(eur.timestamp),
+      };
+      expectThat(
+        "care_program quotes from Reflector",
+        value === fiatToToken(3n, eur.price),
+        `3 EUR = ${formatTusd(value)} (Reflector price ${eur.price}, ${new Date(Number(eur.timestamp) * 1000).toISOString()})`,
+      );
+    }
+  } catch (err) {
+    record("care_program quotes from Reflector", "SKIP", `external feed unavailable: ${(err as Error).message}`);
+  }
 
   const demo: DemoRecord = {
     ranAt: new Date().toISOString(),
-    patientHandle: toHex(patient),
-    enrollTx: enroll.hash,
+    patientHandle: toHex(a.patient),
+    enrollTx: a.tx,
     visitTx: paid.hash,
-    amount: TARIFF.toString(),
+    amount: expectedTotal.toString(),
+    upfront: expectedUpfront.toString(),
     kaderBalanceBefore: before.toString(),
     kaderBalanceAfter: after.toString(),
     ...(replayRejectedTx ? { replayRejectedTx } : {}),
     replayError: replayError?.name ?? "none",
     swappedKaderError: swapError?.name ?? "none",
+    beaconError: beaconError?.name ?? "none",
+    dailyLimitError: dailyError?.name ?? "none",
+    lottery: draws.map((d) => ({ visitTx: d.tx, audit: d.audit })),
+    ...(auditPassedTx ? { auditPassedTx } : {}),
+    ...(auditExpiredTx ? { auditExpiredTx } : {}),
+    ...(heldReleasedTx ? { heldReleasedTx } : {}),
+    bonusTx: bonus.hash,
+    bonusAmount: expectedBonus.toString(),
+    ...(reflector ? { reflector } : {}),
   };
   writeDeployment({ ...deployment, demo });
 
-  const failed = checks.filter((c) => !c.pass);
+  const failed = checks.filter((c) => c.outcome === "FAIL");
   const width = Math.max(...checks.map((c) => c.name.length));
   console.log("\n== Summary ==");
   console.log(`  ${"Check".padEnd(width)}  Result  Detail`);
   for (const c of checks) {
-    console.log(`  ${c.name.padEnd(width)}  ${(c.pass ? "PASS" : "FAIL").padEnd(6)}  ${c.detail}`);
+    console.log(`  ${c.name.padEnd(width)}  ${c.outcome.padEnd(6)}  ${c.detail}`);
   }
   console.log("");
-  console.log(`  care_program  ${explorerContract(deployment.careProgram.contractId)}`);
+  console.log(`  care_program  ${explorerContract(programId)}`);
+  console.log(`  fx_oracle     ${explorerContract(deployment.fxOracle.contractId)}`);
   console.log(`  TUSD (SAC)    ${explorerContract(deployment.token.contractId)}`);
   console.log(`  paid visit    ${explorerTx(paid.hash)}`);
   if (replayRejectedTx) console.log(`  failed replay ${explorerTx(replayRejectedTx)}`);
+  if (auditPassedTx) console.log(`  audit passed  ${explorerTx(auditPassedTx)}`);
+  console.log(`  bonus         ${explorerTx(bonus.hash)}`);
   console.log("  Public values written to deployments/testnet.json; secrets to .env.");
   console.log(`\n${failed.length === 0 ? "DEMO PASSED" : `DEMO FAILED (${failed.length} check(s))`}`);
   if (failed.length > 0) process.exitCode = 1;

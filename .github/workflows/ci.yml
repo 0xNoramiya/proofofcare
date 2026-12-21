@@ -33,21 +33,29 @@ jobs:
           sudo mv stellar /usr/local/bin/stellar
           stellar --version
       - run: stellar contract build
-      - name: Compare the Wasm hash with the deployed contract
+      - name: Audit draw costs the same either way (built Wasm)
+        run: cargo test -p care-program -- --ignored
+      - name: Compare the Wasm hashes with the deployed contracts
         run: |
-          built=$(sha256sum target/wasm32v1-none/release/care_program.wasm | cut -d' ' -f1)
-          deployed=$(jq -r .careProgram.wasmHash deployments/testnet.json)
-          echo "built    $built"
-          echo "deployed $deployed (deployments/testnet.json)"
-          if [ "$built" = "$deployed" ]; then
-            echo "Wasm matches the deployed contract byte for byte."
-          else
-            echo "::warning::Built Wasm differs from deployments/testnet.json. Expected after a contract change that is not redeployed yet."
-          fi
+          check() {
+            built=$(sha256sum "target/wasm32v1-none/release/$1.wasm" | cut -d' ' -f1)
+            deployed=$(jq -r "$2" deployments/testnet.json)
+            echo "$1 built    $built"
+            echo "$1 deployed $deployed (deployments/testnet.json)"
+            if [ "$built" = "$deployed" ]; then
+              echo "$1 matches the deployed contract byte for byte."
+            else
+              echo "::warning::Built $1 differs from deployments/testnet.json. Expected after a contract change that is not redeployed yet."
+            fi
+          }
+          check care_program .careProgram.wasmHash
+          check fx_oracle '.fxOracle.wasmHash // empty'
       - uses: actions/upload-artifact@v7
         with:
-          name: care_program.wasm
-          path: target/wasm32v1-none/release/care_program.wasm
+          name: contracts-wasm
+          path: |
+            target/wasm32v1-none/release/care_program.wasm
+            target/wasm32v1-none/release/fx_oracle.wasm
 
   typescript:
     name: TypeScript (typecheck, vitest, web build)
