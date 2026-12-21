@@ -43,7 +43,7 @@ sequenceDiagram
     Note over P: After the audit window: pass_audit (patient taps again for an auditor), or settle by anyone
 ```
 
-1. **Setup.** A test dollar asset (TUSD) and its Stellar Asset Contract are deployed. `fx_oracle`, a SEP-40 price feed, gets the ECB USD/IDR reference rate, posted by an operator key. `care_program` is deployed with an admin, the operator, the token, the oracle, `sha256(RP_ID)` and a policy, then funded with 1000 TUSD. Two kaders, an auditor and a clinician are registered. A card's P-256 public key is stored against a random 32-byte patient handle.
+1. **Setup.** A test dollar asset (TUSD) and its Stellar Asset Contract are deployed. `fx_oracle`, a SEP-40 price feed, gets the ECB USD/IDR reference rate, posted by an operator key. `care_program` is deployed with an admin, the operator, the token, the oracle, `sha256(RP_ID)` and a policy, then funded with 1000 TUSD. The admin is an OpenZeppelin smart account with two context rules. The admin key's default rule registers two kaders, an auditor and a clinician. An enrollment desk rule lets a second key call only `enroll` and `enroll_account`, for 30 days, and that key is the only admin key the console holds. Enrollment stores a card's P-256 public key against a random 32-byte patient handle.
 2. **Daily beacon.** Once per UTC day the operator posts a random 32-byte beacon. A visit must carry today's beacon, so a card cannot sign visits ahead of the day.
 3. **Visit.** The server builds `Visit {patient, kader, service, nonce, beacon}` and gets the challenge by simulating `challenge(visit)`. The challenge covers the contract address, the UTC day and the visit. The patient taps the card.
 4. **Submit.** A relayer account submits `record_visit`. The function has no `require_auth`: the card signature is the only authority, and the payee is inside what the card signed.
@@ -55,6 +55,8 @@ sequenceDiagram
 10. **Per-grant deposit addresses.** Each grant has its own deposit address: the program's contract address with the grant ID attached, a muxed contract address (`W...`, Protocol 30). A donor sends TUSD to it with an ordinary token transfer from any Stellar wallet. The program receives the funds, and the token's `transfer` event carries the grant ID (`to_muxed_id`), so anyone can total each grant's deposits from public events. The console's Payouts page lists them.
 
     USDC from other chains reaches the same addresses through Circle's CCTP. A donor burns USDC on Arc testnet and names this repo's `grant_receiver` contract on Stellar as the mint recipient, with the grant's address in the burn's hook data. Once Circle attests the burn, anyone submits it to `grant_receiver.receive`. That call has Circle's MessageTransmitter mint the USDC and forwards exactly the minted amount to the grant's address. Circle's own forwarder contract on Stellar rejects `W...` recipients (it was built with an SDK that predates them, checked in a local test against its deployed Wasm), which is why the receiver exists. The receiver accepts only its program's grant addresses.
+
+11. **Cash-out.** A kader holding USDC cashes out through a Stellar anchor. The kader's wallet signs the anchor's SEP-10 challenge, opens the anchor's SEP-24 withdrawal form, and sends the USDC to the anchor's account with the memo it gives. The anchor then pays out in local currency. This runs against Stellar's test anchor, whose payout is simulated; a licensed rupiah partner is designed, not built.
 
 Testnet policy: Rp 50.000 per visit, 70% at once, 50% of visits audited, a 120-second audit window, a Rp 100.000 bonus after one paid visit, caps of 5 TUSD per visit and 10 TUSD per bonus. The window and audit rate are short and high so one demo run shows every path within minutes. A real program would hold for days, audit a small share of visits and require a full course of treatment for the bonus.
 
@@ -76,11 +78,13 @@ Screenshots from `make e2e`: the real web app on a Pixel 7 viewport, with Chrome
 | Caregiver delegation (Protocol 27, CAP-71): patient account, caregiver card account, visit and audit through the caregiver's tap | **Real**, on testnet, hashes below. Cards simulated: a software authenticator in `make demo`, Chrome's virtual USB key in `make e2e`. Not yet run with a hardware key |
 | Fees paid by a self-hosted OpenZeppelin Relayer (fee bump) | **Real**, on testnet, hashes below. Optional `make relayer` runs OpenZeppelin Relayer 1.10.0 in Docker on this machine. The transaction's source pays nothing; the relayer's testnet account pays the fee |
 | USDC from Arc testnet into a grant's deposit address (Circle CCTP v2) | **Built, not yet run end to end.** `grant_receiver` and a care_program paid in Circle's testnet USDC are deployed on testnet (`make cctp`), and a simulation with a sample message passed the receiver's checks and reached Circle's MessageTransmitter. The burn on Arc waits for testnet USDC from Circle's faucet, and Circle's attestation service must be reachable |
+| Kader cash-out through an anchor (SEP-10 sign-in, SEP-24 withdrawal) | **Real protocol, simulated payout.** `make offramp` runs it against Stellar's public test anchor, `testanchor.stellar.org`. A card tap pays the kader in Circle's testnet USDC, the kader signs in with SEP-10, headless Chromium fills the anchor's form with fictional bank details, and the kader sends the USDC with the anchor's memo. The anchor reports the withdrawal completed with a test payout in US dollars: no rupiah or dollars move. The donor's testnet USDC is bought with friendbot XLM on the testnet DEX |
 | Per-grant deposit addresses (Protocol 30 muxed contract addresses) | **Real**, on testnet, hashes below. The donor is a throwaway testnet account. The contract keeps one pool: grant totals come from events, not from separate balances |
 | Rupiah tariff | **Real contract, self-operated feed.** `fx_oracle` is a SEP-40 contract on testnet. The operator posts the European Central Bank's USD/IDR reference rate, fetched from `api.frankfurter.dev`. No rupiah moves: the rate only sets how much TUSD a visit pays |
 | Reading a third-party oracle | **Real.** `make demo` also deploys `care_program` against Reflector's public SEP-40 FX feed on testnet and checks a EUR quote. That feed has no IDR |
 | TUSD | **Simulated dollar.** A classic asset issued by a throwaway testnet account, used through its Stellar Asset Contract. Not USDC |
-| Auditor and clinician | **Real contract roles, simulated people.** Each is a registered testnet account, but one local console holds every role's key (security notes F-11) |
+| Program admin as an OpenZeppelin smart account with context rules | **Real**, on testnet, hashes below. The account is the build Smart Account Kit deploys on testnet (stellar-accounts 0.8.0), with the kit's Ed25519 verifier. The enrollment desk rule's function list is this repo's `function_allowlist` policy. Both keys are Ed25519 keys in `.env`; no passkey signs for the admin |
+| Auditor and clinician | **Real contract roles, simulated people.** Each is a registered testnet account, but one local console holds the auditor's and clinician's keys (security notes F-11) |
 | Patient card in `make demo` | **Simulated.** A software P-256 authenticator in Node that emits the same bytes as a U2F key over NFC |
 | Patient card in `make e2e` | **Simulated.** Chrome's virtual authenticator driving the real web UI twice: U2F over NFC on a phone viewport, then CTAP2 over USB on a desktop viewport |
 | NFC card on a real phone | **Not tested on hardware.** No NFC card was available. NFC is covered only by Chrome's virtual NFC authenticator in `make e2e` |
@@ -111,7 +115,7 @@ make check      # verifies versions and that testnet is reachable on protocol 30
 make demo
 ```
 
-This installs dependencies, generates fresh keys, funds them with friendbot, deploys TUSD, `fx_oracle` and a fresh `care_program`, and registers the roles. It then runs 29 checks against testnet with software cards:
+This installs dependencies, generates fresh keys, funds them with friendbot, deploys TUSD, `fx_oracle`, a fresh `care_program` and its admin smart account, and registers the roles. It then runs 33 checks against testnet with software cards:
 
 - the rupiah quote, and a deliberately wrong rate refused by the cap;
 - the kader swap, the paid visit and its held share, and the replay;
@@ -120,6 +124,7 @@ This installs dependencies, generates fresh keys, funds them with friendbot, dep
 - the outcome bonus and its limits;
 - caregiver delegation: a stranger's card refused, a visit paid and an audit passed by the caregiver's tap, the replay;
 - deposits to two grants' deposit addresses;
+- the admin smart account: the enrollment desk key refused for `register_kader` under its own rule and under the default rule, and a rule that stops working once the admin key removes it;
 - the Reflector quote;
 - a visit whose fee the OpenZeppelin Relayer pays (only after `make relayer`, otherwise one `SKIP`).
 
@@ -128,7 +133,7 @@ It prints transaction hashes and explorer links, writes `deployments/testnet.jso
 ### Tests (no network)
 
 ```bash
-make test       # contract tests (50 care_program, 5 card_account, 5 patient_account, 4 grant_receiver, 2 fx_oracle, 1 webauthn), TypeScript typecheck, 29 vitest tests
+make test       # contract tests (50 care_program, 5 card_account, 5 patient_account, 4 grant_receiver, 6 function_allowlist, 2 fx_oracle, 1 webauthn), TypeScript typecheck, 29 vitest tests
 make lint       # cargo fmt --check, clippy -D warnings
 ```
 
@@ -139,6 +144,7 @@ make setup      # fresh deployment for the web app
 make dev        # builds web/, serves console + relayer on http://localhost:8787
 make relayer    # optional, before make dev: fees paid by an OpenZeppelin Relayer in Docker
 make cctp       # optional: USDC from Arc testnet to a grant's address with Circle CCTP, then a paid visit
+make offramp    # optional: a kader cashes out a USDC visit payment at Stellar's test anchor (SEP-24, simulated payout)
 ```
 
 Plug a USB security key into the same computer, open `http://localhost:8787` in Chrome or Edge, enroll the key, then record a visit. The Payouts tab runs audits and settlements, and the Outcomes tab attests outcomes. On an Android phone with the key in its USB-C port, forward the port over wireless debugging first (`adb reverse tcp:8787 tcp:8787`). Full checklists: [docs/hardware-run.md](docs/hardware-run.md). Check without hardware: keep `make dev` running and run `make e2e`.
@@ -149,67 +155,88 @@ Canonical run of `make demo` on 2026-12-21 (UTC), followed by `make e2e` on the 
 
 | Item | Value |
 |------|-------|
-| `care_program` contract | [`CB2FMEMLZ4OJOOSZHPOH3ZFM5DWK2NKI7TD6S5P7BYY3BCDT7YDUF5ZP`](https://stellar.expert/explorer/testnet/contract/CB2FMEMLZ4OJOOSZHPOH3ZFM5DWK2NKI7TD6S5P7BYY3BCDT7YDUF5ZP) |
+| `care_program` contract | [`CCXDXR5QIQP6M2JPW7RLF73WEZRGATUNGBF64J4MYKCC3NFVZAGEEZ5J`](https://stellar.expert/explorer/testnet/contract/CCXDXR5QIQP6M2JPW7RLF73WEZRGATUNGBF64J4MYKCC3NFVZAGEEZ5J) |
 | `care_program` Wasm hash | `aec88e5a6634bb2f3598238ce80ffe18961703fe7a3e341ecae16f333ddd869b` |
-| `fx_oracle` contract | [`CCWPWG3K4KFLTUMVXYLWUTYVFDRBME4K7XTNEZLSIENJNSN7M2ARQULJ`](https://stellar.expert/explorer/testnet/contract/CCWPWG3K4KFLTUMVXYLWUTYVFDRBME4K7XTNEZLSIENJNSN7M2ARQULJ) |
+| `fx_oracle` contract | [`CDJI4KT7PB6JUTO32PVI4TC7UZY73C7V3EVOIABNEEBS4VDZEZC67OFO`](https://stellar.expert/explorer/testnet/contract/CDJI4KT7PB6JUTO32PVI4TC7UZY73C7V3EVOIABNEEBS4VDZEZC67OFO) |
 | `fx_oracle` Wasm hash | `137bdb43e77701a2b1cbde1a1590a7c1844b24f0a08ff79b759077d447bb99b6` |
 | `card_account` Wasm hash (uploaded by setup) | `2e86eecb69b3b948c084eef352c09850b9fd1b0abd71b725cc769d4569cafb23` |
 | `patient_account` Wasm hash (uploaded by setup) | `7acd129714deced10798930a7231623bad779458435e0801d2274fc91d307174` |
-| TUSD Stellar Asset Contract | [`CDZMQBCSITV5ID3DOBPWVQVJ42IGU72WTGIM6DP6CYDQ2YRPXDKOSNMP`](https://stellar.expert/explorer/testnet/contract/CDZMQBCSITV5ID3DOBPWVQVJ42IGU72WTGIM6DP6CYDQ2YRPXDKOSNMP) |
-| Kader | [`GAOMINZGOEP2JOENYJ7HOOJ5OS7QVR7WC36G3FCW77FE7ZFHGLRDQOBL`](https://stellar.expert/explorer/testnet/account/GAOMINZGOEP2JOENYJ7HOOJ5OS7QVR7WC36G3FCW77FE7ZFHGLRDQOBL) |
-| Auditor | [`GCEW3OCMIUCGKRC6VWEOPSMRGLC23CCYYX3ITX2PHFA6V5476V2QXJSZ`](https://stellar.expert/explorer/testnet/account/GCEW3OCMIUCGKRC6VWEOPSMRGLC23CCYYX3ITX2PHFA6V5476V2QXJSZ) |
-| Clinician | [`GC37GRHHPQDQYLDHYHB2FR6ALMVN4NQTF3YMBG7VNW3ST7JNMTVVEHEX`](https://stellar.expert/explorer/testnet/account/GC37GRHHPQDQYLDHYHB2FR6ALMVN4NQTF3YMBG7VNW3ST7JNMTVVEHEX) |
-| Deploy `fx_oracle` | [`775c0953…8d8e19db`](https://stellar.expert/explorer/testnet/tx/775c095376525fd19b983ccc09d3530fb7323272bec386baad8328d08d8e19db) |
-| Post USD/IDR rate (1 USD = 18380 IDR, ECB, 2026-12-21) | [`01ca9e8d…3f72e997`](https://stellar.expert/explorer/testnet/tx/01ca9e8dc7353fbec9a6481ca31a23af8b34d2e71ed81e034de989da3f72e997) |
-| Deploy `care_program` | [`cb85515c…85c61f8d`](https://stellar.expert/explorer/testnet/tx/cb85515c68f0bc4967e87ac8a6a5927837c386e348fd8bfe9e4cd86785c61f8d) |
-| Fund program (mint 1000 TUSD) | [`745bbf58…09b81b9a`](https://stellar.expert/explorer/testnet/tx/745bbf58ff9aa99f5a6edf308c4eab1802cd4570791f59f7181b912609b81b9a) |
-| Register kader, auditor, clinician | [`13b007bb…34ba0f90`](https://stellar.expert/explorer/testnet/tx/13b007bb0c95244d531b78283c0c3bd68b6afeb64078fb6e1b36f2de34ba0f90), [`8082cf12…aabb57c2`](https://stellar.expert/explorer/testnet/tx/8082cf12e26e3b6e421aa8962a5c0d5e642f05466ad1406f0e98ee15aabb57c2), [`e5fdfecb…439ff64d`](https://stellar.expert/explorer/testnet/tx/e5fdfecbfd211728b346facfb296f33deeee2e1da1fb05f9eeca55a4439ff64d) |
-| Post today's beacon | [`605e77aa…ccacca35`](https://stellar.expert/explorer/testnet/tx/605e77aa104b14971def1a400aeb306f96a56efd142b3d77116d3ed4ccacca35) |
-| Enroll software card | [`8fbff1a2…c08a0331`](https://stellar.expert/explorer/testnet/tx/8fbff1a2a7faff947e74031453c34affef42342f86ca9711bc124075c08a0331) |
-| **Paid visit** (Rp 50.000 = 2.7203482 TUSD: 1.9042437 paid, 0.8161045 held) | [`e75dd979…350c47a4`](https://stellar.expert/explorer/testnet/tx/e75dd9799ee1980ab4dfa20172f21cd038ef982b9910f53e47cbdd74350c47a4) |
-| **Replay, rejected on-chain** (`NonceUsed`, failed tx) | [`b138cdf6…1369727d`](https://stellar.expert/explorer/testnet/tx/b138cdf6b2922e86ce74f467c5bbf39bab4482cdf7c60bf9fba4d3951369727d) |
-| Wrong rate posted (1 USD = 5000 IDR), quote refused with `PriceOutOfBounds`, rate restored | [`54097b5b…80a82628`](https://stellar.expert/explorer/testnet/tx/54097b5bc7e8d6fddac87abe572732a8a3e763c573edfb2271873c7a80a82628), [`200fd5f2…25dbec4d`](https://stellar.expert/explorer/testnet/tx/200fd5f25d6a931e0dfb2b0aa161c128f8f25ce989550f464c9ba08625dbec4d) |
-| Audit lottery: further visits, one per patient, 5 of 6 drawn in total | [`60d7ab68…d65e8792`](https://stellar.expert/explorer/testnet/tx/60d7ab688ac84fc7b1287cc7101b9bf96517daa1256374297177ad07d65e8792) (drawn), [`7636e276…0d9b0288`](https://stellar.expert/explorer/testnet/tx/7636e276fb3a709bb28d5e4a3d94eedaaafb8f5a2c91a71733376db30d9b0288) (drawn), [`1b342c7d…4be59dfa`](https://stellar.expert/explorer/testnet/tx/1b342c7d5704ee8b5ea7826d553f0adeaca4d21cfca5ed7750ba323f4be59dfa) (drawn), [`169ed41b…9ba2159c`](https://stellar.expert/explorer/testnet/tx/169ed41bbcb815fb2661d6c30621098812adfc1781352a20e8f0d83a9ba2159c) (drawn), [`51e0b3c4…71e9f899`](https://stellar.expert/explorer/testnet/tx/51e0b3c4703039a66e3a1534beb9855befdfaffb23e866a2ad7fe28571e9f899) (not drawn) |
-| **Audit passed** (second tap, held share released) | [`3b8d8e0e…6e37f872`](https://stellar.expert/explorer/testnet/tx/3b8d8e0eb806ceedebdc22f6722606292eeb61b11ecd6f323f83422a6e37f872) |
-| Audit nobody passed, settled after the window (held share returned to the program) | [`357fa0d9…9909886a`](https://stellar.expert/explorer/testnet/tx/357fa0d998f7dd65739a049dba654bee684918b165aa3953f7139ffd9909886a) |
-| Undrawn visit settled after the window (held share released by the relayer) | [`89f3b2ef…08057b0e`](https://stellar.expert/explorer/testnet/tx/89f3b2eff450f1a5fca4ac4d41a0d17e113f5e70aef9fe6c7d3d821b08057b0e) |
-| **Outcome bonus** (Rp 100.000 = 5.4406964 TUSD) | [`46758f9b…2fd253ee`](https://stellar.expert/explorer/testnet/tx/46758f9bd9d4cded741a4e2b0672e8b8e5f441f1b7dc9ccc14bc16322fd253ee) |
-| Caregiver's card account, deployed | [`CCBBHHLVQP3PTOBLY6NMZYA7W4YS5UNTEBCOLVMLTOUQLY3VCOBKKIY6`](https://stellar.expert/explorer/testnet/contract/CCBBHHLVQP3PTOBLY6NMZYA7W4YS5UNTEBCOLVMLTOUQLY3VCOBKKIY6), [`b03966e7…6834c4b5`](https://stellar.expert/explorer/testnet/tx/b03966e730ebb8aa557dbd9055d1ac4dff8537b93598d34833c6c51c6834c4b5) |
-| Patient account (delegates to that card), deployed and enrolled | [`CBFHDNOCOMAPHUZDZV6LEWFTWCU4PXIXONS2QEGZKKZVLQX3BZC4LN4P`](https://stellar.expert/explorer/testnet/contract/CBFHDNOCOMAPHUZDZV6LEWFTWCU4PXIXONS2QEGZKKZVLQX3BZC4LN4P), [`13629c37…1818c8b6`](https://stellar.expert/explorer/testnet/tx/13629c37bf9b4c1dbf79e4ed9b9b90bdb9ac9dcb494a8da9544da7331818c8b6), [`ab9193db…00c4051f`](https://stellar.expert/explorer/testnet/tx/ab9193db88852e5f416bc9c19ec7cc6cec247b5106b6661659c9cdc600c4051f) |
-| **Visit paid on the caregiver's tap** (`record_visit_for`, CAP-71 delegation) | [`d69744bb…8ca84ff2`](https://stellar.expert/explorer/testnet/tx/d69744bb59b3346b340a902164f7d0708aa6ffd7401ec66fae0f427f8ca84ff2) |
-| Same delegated visit sent again, rejected on-chain (`NonceUsed`, failed tx) | [`bd0109a2…2b9635a5`](https://stellar.expert/explorer/testnet/tx/bd0109a2c8c0ea8db6b825bc4bdb76182b3a9955db6ae49f365675d02b9635a5) |
-| A second patient account's visit, drawn for audit; **audit passed on the caregiver's tap** (`pass_audit_for`) | [`1487fc3c…94228c2d`](https://stellar.expert/explorer/testnet/tx/1487fc3c5a5476e2f3feb8869581478e61550ba6d2e9cb10965ca57d94228c2d), [`9e7df52d…d8b580d1`](https://stellar.expert/explorer/testnet/tx/9e7df52d48c2b70ebc316da3552c3d29bf4c06ae68fbf0ec057f9c3ed8b580d1) |
-| **Grant deposits** to muxed contract addresses (6 TUSD to grant 1, 4 TUSD to grant 2) | `WB2FME…AAH4BC` [`d33c2df6…56c2495d`](https://stellar.expert/explorer/testnet/tx/d33c2df64d2cfcb7dfb9c85a5832eaf13d821681912f5609187ad81556c2495d), `WB2FME…AAKNSC` [`46a83033…e62b8301`](https://stellar.expert/explorer/testnet/tx/46a83033671d25535dd85a6feca86fc5b21977e184e281c6b3db34d0e62b8301) |
-| **Visit with its fee paid by the OpenZeppelin Relayer** (fee bump; source paid nothing) | [`1c8c9d56…023c6d5a`](https://stellar.expert/explorer/testnet/tx/1c8c9d5636768d8063aadf2dc828ae3d920a8807a9a8589cb0fbc4d1023c6d5a), fee account [`GB4OJZHT3AOFDTIQ5Y73TDCGICCVVTEINKGVSO4HSNYZDYGJCVC2UO37`](https://stellar.expert/explorer/testnet/account/GB4OJZHT3AOFDTIQ5Y73TDCGICCVVTEINKGVSO4HSNYZDYGJCVC2UO37) |
-| Same contract on Reflector's FX feed (3 EUR = 3.2117629 TUSD) | [`CDUQKQ2YNWOFCY3GX5GIEQCC7CUSGJXPJ3DYU5RTFVXGUKEIGBQJ7T7J`](https://stellar.expert/explorer/testnet/contract/CDUQKQ2YNWOFCY3GX5GIEQCC7CUSGJXPJ3DYU5RTFVXGUKEIGBQJ7T7J) |
-| Web app, U2F over NFC: enroll, paid visit, replay rejected | [`c73c56c9…4a6fd4e7`](https://stellar.expert/explorer/testnet/tx/c73c56c9e12cebf189dad128cfd2c19dbce7735192dabf3035af772f4a6fd4e7), [`db8d5373…a0fac943`](https://stellar.expert/explorer/testnet/tx/db8d5373bf5aa095deced63da84c6b3c3643285f9088fa4735add349a0fac943), [`dc2852e9…e9d932c2`](https://stellar.expert/explorer/testnet/tx/dc2852e9d79210d5e8ff2982b7571e0aa9b13b7e1b460c3766e6a303e9d932c2) |
-| Web app, U2F over NFC: visit drawn, audit passed after a second tap | [`cf0d688a…78ab7a37`](https://stellar.expert/explorer/testnet/tx/cf0d688a25c73734a9ea417f5ba17c0b3c0c36357996bfad8d103c7778ab7a37) |
-| Web app, U2F over NFC: outcome bonus | [`de31de8a…1abea850`](https://stellar.expert/explorer/testnet/tx/de31de8a8894aa58799ba6e94f525763f7969f4183e49c8723a74d691abea850) |
-| Web app, CTAP2 over USB: enroll, paid visit, replay rejected | [`56de84fc…e364e829`](https://stellar.expert/explorer/testnet/tx/56de84fcc8a3b1f0bb34e657ccf6546a14cdf030c56f8654330224d9e364e829), [`c78c7ef2…0ee09f5a`](https://stellar.expert/explorer/testnet/tx/c78c7ef2c18736df46122cae44b21745355535215045b1ecaf80cbf30ee09f5a), [`8894daea…d5005216`](https://stellar.expert/explorer/testnet/tx/8894daea02be4afb7ddccd9404ac56f66d23bd102e5d260764240debd5005216) |
-| Web app, CTAP2 over USB: visit drawn, audit passed after a second tap | [`a46bbe99…6d8667a7`](https://stellar.expert/explorer/testnet/tx/a46bbe99aa1dbaf4f94e8d14bc014787c6bb5cb6f01d311f4ae8b0bb6d8667a7) |
-| Web app, CTAP2 over USB: outcome bonus | [`7890a94b…c35fdd15`](https://stellar.expert/explorer/testnet/tx/7890a94badec688d9f918ca534dd89e575a5b8a6678bdeeb88eac0f7c35fdd15) |
-| Web app, caregiver card over USB: enroll, paid visit, replay rejected | [`9ea91896…a09b169d`](https://stellar.expert/explorer/testnet/tx/9ea91896bd1dca97e764fa1a3c3673388e2ce5df0007e77845a55d78a09b169d), [`7eb07f35…405b7720`](https://stellar.expert/explorer/testnet/tx/7eb07f35cbc7c0752377b9208a751982826a4b73d0914a623762811b405b7720), [`e2fc3353…e6b48cdc`](https://stellar.expert/explorer/testnet/tx/e2fc335347efeab94430ed4600abaa2f4f1559cea82c6b80ade8e2dce6b48cdc) |
+| Program admin: OpenZeppelin smart account (Smart Account Kit's testnet build, Wasm `c514d35e…`), deployed | [`CBRS4IZQVEBFJDF5LO26NEZX7F6KFYJBU4VGF3A553XP2IYRUMK655X7`](https://stellar.expert/explorer/testnet/contract/CBRS4IZQVEBFJDF5LO26NEZX7F6KFYJBU4VGF3A553XP2IYRUMK655X7), [`bf1eec06…5ef107ad`](https://stellar.expert/explorer/testnet/tx/bf1eec065a1d8e45c0178cbc36a20331a8b44ca9de18ff77ad5b58b85ef107ad) |
+| `function_allowlist` policy, deployed | [`CBGYF3Y56FJCDLITBQUC3QA2Y2AEIQHZQXZSFB5FFNGPSBTRNE7MW37A`](https://stellar.expert/explorer/testnet/contract/CBGYF3Y56FJCDLITBQUC3QA2Y2AEIQHZQXZSFB5FFNGPSBTRNE7MW37A), [`4aa87449…ac9c7062`](https://stellar.expert/explorer/testnet/tx/4aa87449968cefbeb0305adff02dc406086a33930dd47e74f2b63a5eac9c7062) |
+| `function_allowlist` Wasm hash | `f0d45641f12c1aa287db7f30457b7621bb3bee67fee3d381dfbd1250597331d7` |
+| TUSD Stellar Asset Contract | [`CCAQW3BPBHY5DZS36BRVC5R3ZGGIOJ4YDCFBKEBB3FB42U4RPS37TN5I`](https://stellar.expert/explorer/testnet/contract/CCAQW3BPBHY5DZS36BRVC5R3ZGGIOJ4YDCFBKEBB3FB42U4RPS37TN5I) |
+| Kader | [`GBZEVKKZH4TS6T42NEC4QV4IT6UC74SRGX6TL4JSVC2MOZ57FFPLXQ22`](https://stellar.expert/explorer/testnet/account/GBZEVKKZH4TS6T42NEC4QV4IT6UC74SRGX6TL4JSVC2MOZ57FFPLXQ22) |
+| Auditor | [`GAS6CNEAVR7ZVOXHGUXMXVIJBJ5ZXBSLZZ5VGMIRO3ZL3QNZSKEQRK7K`](https://stellar.expert/explorer/testnet/account/GAS6CNEAVR7ZVOXHGUXMXVIJBJ5ZXBSLZZ5VGMIRO3ZL3QNZSKEQRK7K) |
+| Clinician | [`GDAKEHKZF6JOYMIZSDSNCUYAMUOBFRY5LDIBFRYVRMZ5YB6ZPE3HRQYJ`](https://stellar.expert/explorer/testnet/account/GDAKEHKZF6JOYMIZSDSNCUYAMUOBFRY5LDIBFRYVRMZ5YB6ZPE3HRQYJ) |
+| Deploy `fx_oracle` | [`ed5b93d5…6bfb7398`](https://stellar.expert/explorer/testnet/tx/ed5b93d5dfdaab41a8c4a28ba067bfdd353ec8b54f821eddbb695e2e6bfb7398) |
+| Post USD/IDR rate (1 USD = 18380 IDR, ECB, 2026-12-21) | [`5574b625…63a252b9`](https://stellar.expert/explorer/testnet/tx/5574b6256b89f9da1f79c7bc599c2dff395a3cb940f41b31d1413e8363a252b9) |
+| Deploy `care_program` (admin: the smart account) | [`9ae09c5a…25c9eb6a`](https://stellar.expert/explorer/testnet/tx/9ae09c5a945515a4e51287318e700a3592dd6a445d3a361fab3862f125c9eb6a) |
+| Enrollment desk rule 1 added by the admin key (`enroll`, `enroll_account`, until ledger 6889736) | [`d29bdd7c…048e3150`](https://stellar.expert/explorer/testnet/tx/d29bdd7cdb974e595a5615cc6f10f8d7f0a50b42177d6ae1f6f02bd2048e3150) |
+| Fund program (mint 1000 TUSD) | [`9a9b684c…5a4d5791`](https://stellar.expert/explorer/testnet/tx/9a9b684c901d201e1d8a56d61f0b51a94b2dd1839f8c9ca99c38da515a4d5791) |
+| Register kader, auditor, clinician (admin key, default rule) | [`f6270d55…520de00f`](https://stellar.expert/explorer/testnet/tx/f6270d5579dc0c8dee8ef1eb4fa5b1dd1d2d350bd7bb005f68021526520de00f), [`c14a2f28…72fa2357`](https://stellar.expert/explorer/testnet/tx/c14a2f285f451cb123489976a9c662b5e79e08e4402d3bab38e1676372fa2357), [`6cbbac57…a641cbb7`](https://stellar.expert/explorer/testnet/tx/6cbbac57b254b4a1d6a424ed997c47f96c99e1144506919c94ffa048a641cbb7) |
+| Post today's beacon | [`84925d35…3943ed8e`](https://stellar.expert/explorer/testnet/tx/84925d359883914061865ac602ea13988c462977882ab396be23073e3943ed8e) |
+| Enroll software card (desk key, desk rule) | [`8383aab1…2aa41629`](https://stellar.expert/explorer/testnet/tx/8383aab1d3db475434612be0c506975113390885ce1b5d6bca08c32a2aa41629) |
+| **Paid visit** (Rp 50.000 = 2.7203482 TUSD: 1.9042437 paid, 0.8161045 held) | [`185bbecb…8f278a14`](https://stellar.expert/explorer/testnet/tx/185bbecb2313f2438054240cb7989fef5d988714d6bd73b9f2a295288f278a14) |
+| **Replay, rejected on-chain** (`NonceUsed`, failed tx) | [`2bcb9242…76452617`](https://stellar.expert/explorer/testnet/tx/2bcb9242715644721aaa78f3a8b2286d99a2ace6d40550811bd82f4376452617) |
+| Wrong rate posted (1 USD = 5000 IDR), quote refused with `PriceOutOfBounds`, rate restored | [`5fcfe8f8…fe843eb2`](https://stellar.expert/explorer/testnet/tx/5fcfe8f8870fcf3d26e87984eec5d7dfdb97a2ddac486456d8adc116fe843eb2), [`b0ac707d…01fb6365`](https://stellar.expert/explorer/testnet/tx/b0ac707dded52d42ec42b26852f8b391194859231c92126e34ec0e0501fb6365) |
+| Audit lottery: further visits, one per patient, 2 of 4 drawn in total | [`d2b621a8…e8186996`](https://stellar.expert/explorer/testnet/tx/d2b621a8d7830846ffea6ba74788de2c08becea1f7a981d3bb06e2a3e8186996) (not drawn), [`2fa7cc0e…e0cd8819`](https://stellar.expert/explorer/testnet/tx/2fa7cc0e21980b696f0901144b6b6f9379aafb7af270a205f5c68331e0cd8819) (drawn), [`913fce39…50369407`](https://stellar.expert/explorer/testnet/tx/913fce39a8984049d7fa0ca55eccd796e099b451a8fbdfd387b3865350369407) (drawn) |
+| **Audit passed** (second tap, held share released) | [`8d36cef2…52b7b2d6`](https://stellar.expert/explorer/testnet/tx/8d36cef2bd3c147804f6859f84169a1414d6c2b7cf4012cbf7a0783352b7b2d6) |
+| Audit nobody passed, settled after the window (held share returned to the program) | [`cb78de4e…4414e086`](https://stellar.expert/explorer/testnet/tx/cb78de4e221862bf848315d44cdbad413308b8a1317a0d21f2b203d54414e086) |
+| Undrawn visit settled after the window (held share released by the relayer) | [`13d52310…38994b52`](https://stellar.expert/explorer/testnet/tx/13d5231078932e6d1771fe6c51f99d405c86d0ece542a7b3e9b6990538994b52) |
+| **Outcome bonus** (Rp 100.000 = 5.4406964 TUSD) | [`2367f57c…3607c378`](https://stellar.expert/explorer/testnet/tx/2367f57c04421ce3bbdc40834e4dfb93ff0f951a076b1008e89396fb3607c378) |
+| Caregiver's card account, deployed | [`CACBT5Q3GKV5VOWR5TBTOC7O3DUDF5VBSLVF4DJTZNHA4JGDC6YGDXMI`](https://stellar.expert/explorer/testnet/contract/CACBT5Q3GKV5VOWR5TBTOC7O3DUDF5VBSLVF4DJTZNHA4JGDC6YGDXMI), [`def17e38…935cf4ab`](https://stellar.expert/explorer/testnet/tx/def17e38c73c6e7cbf683ddc81ab91f355aeb435e503944ef14112ee935cf4ab) |
+| Patient account (delegates to that card), deployed and enrolled | [`CBZQG66F2APPOWVAQK2257ZIW3SKIK7A6LYKMBQAL7AFUPVHTJBJ5YBV`](https://stellar.expert/explorer/testnet/contract/CBZQG66F2APPOWVAQK2257ZIW3SKIK7A6LYKMBQAL7AFUPVHTJBJ5YBV), [`edb1d396…10c202f8`](https://stellar.expert/explorer/testnet/tx/edb1d3961a553902486e65ff17cb354c53b33da74801000c874b846b10c202f8), [`736ec456…478a57a6`](https://stellar.expert/explorer/testnet/tx/736ec456a76cb52b2fcfb46074adb3e64a953e8cd1336f18ac640ce8478a57a6) |
+| **Visit paid on the caregiver's tap** (`record_visit_for`, CAP-71 delegation) | [`f0e79355…9417f50a`](https://stellar.expert/explorer/testnet/tx/f0e793559cdd5d13990acc3f0956fbea28f5f2dd03b046c4c9483f7c9417f50a) |
+| Same delegated visit sent again, rejected on-chain (`NonceUsed`, failed tx) | [`6e6094ce…dce03dff`](https://stellar.expert/explorer/testnet/tx/6e6094cedf0527ab9675efd7a1fbb72fde877d9164044245cddbc226dce03dff) |
+| A second patient account's visit, drawn for audit; **audit passed on the caregiver's tap** (`pass_audit_for`) | [`9b7c41b3…e0645e3d`](https://stellar.expert/explorer/testnet/tx/9b7c41b31e9551f7db1337fd87cc16ed8294f52870ad889b08a9376ae0645e3d), [`30fc1e4f…86664c39`](https://stellar.expert/explorer/testnet/tx/30fc1e4f04216a76652d3821bd7e2688b2895a58eaca23be8f57689686664c39) |
+| **Grant deposits** to muxed contract addresses (6 TUSD to grant 1, 4 TUSD to grant 2) | `WCXDXR…AAEYPA` [`9a96a531…1567b58d`](https://stellar.expert/explorer/testnet/tx/9a96a531a017e84ab8b8f07d4a419f556fd4c7a9ae147a5444f8eec91567b58d), `WCXDXR…AAJJ4A` [`1e32b4ae…2898eb44`](https://stellar.expert/explorer/testnet/tx/1e32b4aeb44f78c85b91958877e57a728ac9fccff936433c3f71d0f32898eb44) |
+| A second rule added by the admin key, a patient enrolled under it, the rule removed; its key then refused (`ContextRuleNotFound`) | [`a2f78b99…9c8164f9`](https://stellar.expert/explorer/testnet/tx/a2f78b9962e09661a5417e5bf5f09afc549fdd352049e7e2f8d1acef9c8164f9), [`e1fdddab…9bf411bf`](https://stellar.expert/explorer/testnet/tx/e1fdddab543d31c39ca8eacffa10cac4755de543f3a1903da21204a69bf411bf), [`c3e51ac9…900bc30d`](https://stellar.expert/explorer/testnet/tx/c3e51ac971a85f19f33477fcfea2744e086e5722bd4ecd9425536914900bc30d) |
+| **Visit with its fee paid by the OpenZeppelin Relayer** (fee bump; source paid nothing) | [`860a7e85…4bc455e3`](https://stellar.expert/explorer/testnet/tx/860a7e8533ac7506f6a80bc30e6b873f78162f6a3a80a575a6f7a9514bc455e3), fee account [`GB4OJZHT3AOFDTIQ5Y73TDCGICCVVTEINKGVSO4HSNYZDYGJCVC2UO37`](https://stellar.expert/explorer/testnet/account/GB4OJZHT3AOFDTIQ5Y73TDCGICCVVTEINKGVSO4HSNYZDYGJCVC2UO37) |
+| Same contract on Reflector's FX feed (3 EUR = 3.2112692 TUSD) | [`CCYUQ5Q7ZZFHPACPD44RYJJDW5AEQL3CLJGNDR2KIZCVM63RGRBQYFRH`](https://stellar.expert/explorer/testnet/contract/CCYUQ5Q7ZZFHPACPD44RYJJDW5AEQL3CLJGNDR2KIZCVM63RGRBQYFRH) |
+| Web app, U2F over NFC: enroll, paid visit, replay rejected | [`8de984d2…b9bcc112`](https://stellar.expert/explorer/testnet/tx/8de984d23fe3f4c109ce8a882b9dc698f9f7d47a80c06dd682beab84b9bcc112), [`9c23273d…3f044cc2`](https://stellar.expert/explorer/testnet/tx/9c23273d6bc684a1bd68ea861bcae84f3eae8622db663e76120ce6863f044cc2), [`2430d342…55ab5fbe`](https://stellar.expert/explorer/testnet/tx/2430d3428fa1c54e897deb7af190a9d5b5d6ae37964a058ec829d20455ab5fbe) |
+| Web app, U2F over NFC: visit not drawn, held share settled after the window | [`4d9300bf…10a084eb`](https://stellar.expert/explorer/testnet/tx/4d9300bfe25f96ef58436d2c483fc37d026e88573f2faf520553c4e110a084eb) |
+| Web app, U2F over NFC: outcome bonus | [`428e8f2d…acf20c12`](https://stellar.expert/explorer/testnet/tx/428e8f2d9cfc731fa437ffe86d6dc0e643ee4d82f7d5b857a6c9c200acf20c12) |
+| Web app, CTAP2 over USB: enroll, paid visit, replay rejected | [`ea6a6a28…c14c6c6a`](https://stellar.expert/explorer/testnet/tx/ea6a6a2883665e644a44917c154fcf8b995bda3f7d89204a2b521481c14c6c6a), [`d5bc0fb9…ff8818bd`](https://stellar.expert/explorer/testnet/tx/d5bc0fb96c52ed2187f407ebce3a30512f303e236ff8c1916bf2ddcfff8818bd), [`a86ac666…7167a13a`](https://stellar.expert/explorer/testnet/tx/a86ac66649d2de2447bd04fd18597447883c6088369565f5a20c2eb57167a13a) |
+| Web app, CTAP2 over USB: visit not drawn, held share settled after the window | [`2bc3f7a7…39d47add`](https://stellar.expert/explorer/testnet/tx/2bc3f7a74d51af853ba544d8e16daac2dcbc4bd1e9ab45b32917cc9e39d47add) |
+| Web app, CTAP2 over USB: outcome bonus | [`c5c14894…e13849c4`](https://stellar.expert/explorer/testnet/tx/c5c148949ff87ec5f9386577b312f62a9d8a53422fb5f53c77eb2005e13849c4) |
+| Web app, caregiver card over USB: enroll, paid visit, replay rejected | [`8a9ce177…bad6bdc7`](https://stellar.expert/explorer/testnet/tx/8a9ce1770c369e33db8ecde44c71c4dae0e040b19e9d323e229e09a2bad6bdc7), [`739c0c94…b93f5249`](https://stellar.expert/explorer/testnet/tx/739c0c946b7e33884590a1d7e7abe225307281d0cf4ddb310531cb80b93f5249), [`b4eac2c2…42bdb702`](https://stellar.expert/explorer/testnet/tx/b4eac2c267d8efcb396a494aaf603c3ff77a188fe2a070bf6169c69842bdb702) |
 
 Network fees charged on this deployment, paid by the relayer, the OpenZeppelin Relayer's account (fee bumps) or the role that signs:
 
 | Call | Fee (stroops) | XLM |
 |------|---------------|-----|
-| `record_visit` (paid visit) | 3,047,279 | 0.305 |
-| `record_visit` replay (failed) | 17,370 | 0.002 |
-| `record_visit_for` (paid visit on a caregiver's tap) | 3,055,894 | 0.306 |
-| `pass_audit` | 30,220 | 0.003 |
-| `pass_audit_for` (caregiver's tap and auditor) | 38,727 | 0.004 |
-| `settle` (released) | 25,357 | 0.003 |
-| `settle` (audit failed) | 20,653 | 0.002 |
-| `attest_outcome` | 2,005,259 | 0.201 |
-| `post_beacon` | 22,331 | 0.002 |
-| `fx_oracle.set_price` | 712,734 | 0.071 |
-| `enroll` | 4,650,160 | 0.465 |
-| Deploy a `card_account` | 5,681,923 | 0.568 |
-| Deploy a `patient_account` | 5,745,344 | 0.575 |
-| `enroll_account` | 2,602,299 | 0.260 |
+| `record_visit` (paid visit) | 3,087,392 | 0.309 |
+| `record_visit` replay (failed) | 17,369 | 0.002 |
+| `record_visit_for` (paid visit on a caregiver's tap) | 3,096,342 | 0.310 |
+| `pass_audit` | 30,400 | 0.003 |
+| `pass_audit_for` (caregiver's tap and auditor) | 38,932 | 0.004 |
+| `settle` (released) | 25,538 | 0.003 |
+| `settle` (audit failed) | 20,834 | 0.002 |
+| `attest_outcome` | 2,029,240 | 0.203 |
+| `post_beacon` | 22,557 | 0.002 |
+| `fx_oracle.set_price` | 722,134 | 0.072 |
+| `enroll` (desk key through the admin smart account) | 7,040,696 | 0.704 |
+| Deploy a `card_account` | 5,757,750 | 0.576 |
+| Deploy a `patient_account` | 5,760,763 | 0.576 |
+| `enroll_account` (desk key through the admin smart account) | 2,642,791 | 0.264 |
+| `register_kader` (admin key through the admin smart account) | 2,088,056 | 0.209 |
+| Deploy the admin smart account | 814,129 | 0.081 |
+| `add_context_rule` with the `function_allowlist` policy | 5,470,234 | 0.547 |
 | TUSD transfer to a grant's deposit address | 6,718 | 0.001 |
-| Fee bump of a paid visit, paid by the OpenZeppelin Relayer | 3,051,056 | 0.305 |
+| Fee bump of a paid visit, paid by the OpenZeppelin Relayer | 3,091,504 | 0.309 |
+
+### Kader cash-out at the test anchor
+
+Run of `make offramp` on 2026-12-21 (UTC) against the deployment above, with the same kader. Values in [deployments/offramp-testnet.json](deployments/offramp-testnet.json). The anchor's payout to a bank is simulated by the anchor.
+
+| Item | Value |
+|------|-------|
+| `care_program` paid in Circle's testnet USDC | [`CBTIRWNMDE6PRKV4QUXDGOTWYZUYAFWJPK3MCTLN427URXR4ENCRBNPK`](https://stellar.expert/explorer/testnet/contract/CBTIRWNMDE6PRKV4QUXDGOTWYZUYAFWJPK3MCTLN427URXR4ENCRBNPK), [`27a2aeb2…a7f6afb3`](https://stellar.expert/explorer/testnet/tx/27a2aeb2916f4365ae6d464f608b74a7aa0a69f8a11d2ee526abbb11a7f6afb3) |
+| Throwaway donor buys 5 USDC with XLM on the testnet DEX | [`GAGNJIJXKS4NW374XPAGHANIDBMRG5QYV4G2BHJV5NEZBMAUS2ONPQUJ`](https://stellar.expert/explorer/testnet/account/GAGNJIJXKS4NW374XPAGHANIDBMRG5QYV4G2BHJV5NEZBMAUS2ONPQUJ), [`4315ccb0…7d915fab`](https://stellar.expert/explorer/testnet/tx/4315ccb0495183d0b5a77bbed51628d18e400dbb6420f1716cff3aea7d915fab) |
+| 5 USDC to grant 1's deposit address | `WBTIRW…AAEMO6`, [`e5152097…7cd0ebc7`](https://stellar.expert/explorer/testnet/tx/e5152097a224f15bafde311d20c9a1e3a092c43a31b417cd08c04b927cd0ebc7) |
+| Software card enrolled; **visit paid in USDC** (1.9042437 USDC to the kader) | [`8d2fb34d…3e0b36ca`](https://stellar.expert/explorer/testnet/tx/8d2fb34db4c9300fc8d7921c2076426de949b023f7773a265fb065013e0b36ca), [`378b93a0…d698bad2`](https://stellar.expert/explorer/testnet/tx/378b93a02d7a9e11a552dee712d0ab3f12498a39556d6ec5d630411dd698bad2) |
+| **Kader pays the anchor** 1.9 USDC with its memo (payment rounded down to cents) | [`224d75a2…a46d0ab1`](https://stellar.expert/explorer/testnet/tx/224d75a203934de5174189b8025d233eccb18d6df9788703f3e77091a46d0ab1) to [`GBN4NNCDGJO4XW4KQU3CBIESUJWFVBUZPOKUZHT7W7WRB7CWOA7BXVQF`](https://stellar.expert/explorer/testnet/account/GBN4NNCDGJO4XW4KQU3CBIESUJWFVBUZPOKUZHT7W7WRB7CWOA7BXVQF) |
+| Anchor's SEP-24 transaction | `4d29b920-4c50-447e-80ba-a113bf9d1c8f`: `completed`, 1.8 USD out (simulated), fee 0.1 USDC |
 
 ### Real hardware runs
 
@@ -253,6 +280,7 @@ Full self-review with findings and severities: [docs/security-notes.md](docs/sec
 | Underfunded program burning nonces | A failed payment rolls back, so the same signature pays later (`TransferFailed`, `InsufficientFunds`) |
 | Someone else's card tapping for a patient enrolled through a caregiver | The patient account accepts only its registered caregivers' accounts as delegates (`UnknownDelegate`), and refuses an entry without one (`NoDelegates`) |
 | Using a patient account to authorize anything else | Its `__check_auth` allows only `record_visit_for` and `pass_audit_for` on its own program (`ContextNotAllowed`) |
+| The console's admin key used for more than enrollment | The program's admin is a smart account. The console's key signs only under the enrollment desk rule, whose `function_allowlist` policy allows `enroll` and `enroll_account` (`FunctionNotAllowed`), and which expires. The default rule refuses it (`UnvalidatedContext`). Checked on testnet by `make demo` |
 
 **Residual risk:** a tap proves the card was present, not that care happened. The audit only works if the auditor sees the patient hold the card, and the operator, auditors and clinicians are trusted roles (security notes F-01, F-13 to F-15). For a patient enrolled through a caregiver, the caregiver's tap stands in for the patient's, and the admin can change that patient's caregivers (F-17, F-18). Card and role revocation and a donor-controlled sweep are on the roadmap (F-02, F-03).
 
@@ -268,9 +296,10 @@ Full self-review with findings and severities: [docs/security-notes.md](docs/sec
 
 - **On-chain WebAuthn.** Soroban has a native secp256r1 verification host function, so the contract checks the card's signature itself instead of trusting a server. A visit, with its signature check, price conversion, audit draw and token transfer, fits in one transaction (fees above).
 - **Oracles as contracts.** SEP-40 gives one interface for price feeds. The same `care_program` reads this repo's USD/IDR feed or Reflector's FX feed without changes.
-- **Dollar assets and an anchor network.** The Stellar Asset Contract exposes classic assets such as USDC to contracts, and Stellar's anchor network is the intended route for a rupiah payout through a licensed partner (designed).
+- **Dollar assets and an anchor network.** The Stellar Asset Contract exposes classic assets such as USDC to contracts, and Stellar's anchor network is the route for a payout in local currency. The SEP-10 and SEP-24 withdrawal runs against Stellar's test anchor; a rupiah partner is designed.
 - **Fee sponsorship by design.** `record_visit` and `settle` need no account signature, so any relayer can pay the fee. Neither the kader nor the patient needs XLM. With `make relayer`, an OpenZeppelin Relayer wraps each transaction in a fee bump and pays from its own account, so the account that signs the transaction spends nothing.
 - **Custom accounts and delegated authorization.** A contract can be an account with its own `__check_auth`, and since Protocol 27 (CAP-71) an account can delegate to other accounts. Here a FIDO2 card is an account, and a patient's account delegates to a caregiver's card, without new keys for anyone and without XLM on either account.
+- **Smart accounts with context rules.** OpenZeppelin's smart account, as deployed by Smart Account Kit, gives one address several rules, each with its own signers, scope, expiry and policies. Here the program's admin is such an account. The console's key can only enroll patients, through a rule this repo's policy contract limits to two functions.
 - **Muxed contract addresses (Protocol 30).** One contract can hand out a deposit address per grant, and any wallet can pay it with a normal transfer. The grant ID travels in the token's event, with no extra contract code.
 - **Contract features used here:** constructors (`__constructor`), typed `#[contracterror]` codes, `#[contractevent]` events, the ledger PRNG, persistent storage with TTL extension, temporary storage for daily entries.
 
@@ -287,9 +316,8 @@ Positioning: Aid Assist pays people. Proof of Care pays for care, and the patien
 
 None of these exist in code yet. They are the product design around the flow above, and work on them continues in this order.
 
-- Smart Account Kit context rules
 - A ZK privacy mode (RISC Zero batch proofs)
-- A rupiah off-ramp through a licensed partner. Crypto cannot be used as payment in Indonesia ([Warta Ekonomi, on OJK](https://wartaekonomi.co.id/read585866/ojk-tegaskan-kripto-tak-bisa-jadi-alat-pembayaran-di-indonesia)), so production would keep USDC in donor escrow and pay kader in rupiah through a licensed partner.
+- A rupiah payout through a licensed partner anchor. The anchor flow itself runs against Stellar's test anchor (`make offramp`). Crypto cannot be used as payment in Indonesia ([Warta Ekonomi, on OJK](https://wartaekonomi.co.id/read585866/ojk-tegaskan-kripto-tak-bisa-jadi-alat-pembayaran-di-indonesia)), so production would keep USDC in donor escrow and pay kader in rupiah through a licensed partner.
 
 ## Field notes
 
@@ -316,14 +344,16 @@ Conversations with a TB program holder, TB kader and puskesmas TB staff. Roles o
 | `contracts/card_account/` | A FIDO2 card as a Stellar custom account, and its tests |
 | `contracts/patient_account/` | A patient's account that delegates to caregivers' card accounts (CAP-71), and its tests |
 | `contracts/grant_receiver/` | Receives USDC minted by Circle's CCTP and forwards it to a grant's deposit address, and its tests |
+| `contracts/function_allowlist/` | A context-rule policy for OpenZeppelin smart accounts: the rule's signers may call only listed functions. Built on soroban-sdk 28, as stellar-accounts 0.8.0 requires. Has its own tests |
 | `contracts/fx_oracle/` | SEP-40 USD/IDR price feed written by the operator, and its tests |
-| `app/src/` | `server.ts` (console + relayer), `webauthn.ts` (DER, SPKI, base64url, software authenticator), `stellar.ts` (RPC, clients, error and event decoding), `program.ts` (policy, rupiah helpers), `operator.ts` and `fx.ts` (beacon and rate upkeep), `delegation.ts` (account deployment and delegated calls), `grants.ts` (grant deposit addresses and totals), `ozrelayer.ts` (OpenZeppelin Relayer client), `cctp.ts` (Arc burn, attestation, Stellar receive) |
-| `app/scripts/` | `check.ts`, `setup.ts`, `demo.ts`, `relayer.ts`, `cctp.ts` |
+| `app/src/` | `server.ts` (console + relayer), `webauthn.ts` (DER, SPKI, base64url, software authenticator), `stellar.ts` (RPC, clients, error and event decoding), `program.ts` (policy, rupiah helpers), `operator.ts` and `fx.ts` (beacon and rate upkeep), `delegation.ts` (account deployment and delegated calls), `grants.ts` (grant deposit addresses and totals), `ozrelayer.ts` (OpenZeppelin Relayer client), `cctp.ts` (Arc burn, attestation, Stellar receive), `smartaccount.ts` (the admin smart account: deploy, rules, calls signed under a rule), `anchor.ts` (SEP-1, SEP-10 and SEP-24 withdrawal) |
+| `app/scripts/` | `check.ts`, `setup.ts`, `demo.ts`, `relayer.ts`, `cctp.ts`, `offramp.ts` |
 | `app/test/` | vitest tests for `webauthn.ts`, `program.ts`, `grants.ts` and `cctp.ts` |
 | `relayer/` | Docker Compose and config for the optional OpenZeppelin Relayer |
 | `web/` | Vite + TypeScript mobile web app, and `e2e/` virtual-authenticator test |
 | `deployments/testnet.json` | Public IDs and transaction hashes of the latest run (no secrets) |
 | `deployments/cctp-testnet.json` | Public IDs and hashes of the latest `make cctp` run (no secrets) |
+| `deployments/offramp-testnet.json` | Public IDs, hashes and the anchor's transaction ID of the latest `make offramp` run (no secrets, no anchor token) |
 | `docs/` | Hardware run checklist, security notes, screenshots |
 
 ## Builder

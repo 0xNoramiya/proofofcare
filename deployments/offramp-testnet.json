@@ -1,0 +1,35 @@
+{
+  "ranAt": "2026-12-21T19:29:16.795Z",
+  "network": "testnet",
+  "anchor": "testanchor.stellar.org",
+  "program": {
+    "contractId": "CBTIRWNMDE6PRKV4QUXDGOTWYZUYAFWJPK3MCTLN427URXR4ENCRBNPK",
+    "deployTx": "27a2aeb2916f4365ae6d464f608b74a7aa0a69f8a11d2ee526abbb11a7f6afb3",
+    "token": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA"
+  },
+  "donation": {
+    "donor": "GAGNJIJXKS4NW374XPAGHANIDBMRG5QYV4G2BHJV5NEZBMAUS2ONPQUJ",
+    "buyTx": "4315ccb0495183d0b5a77bbed51628d18e400dbb6420f1716cff3aea7d915fab",
+    "grant": "WBTIRWNMDE6PRKV4QUXDGOTWYZUYAFWJPK3MCTLN427URXR4ENCRAAAAAAAAAAAAAEMO6",
+    "depositTx": "e5152097a224f15bafde311d20c9a1e3a092c43a31b417cd08c04b927cd0ebc7",
+    "amount": "50000000"
+  },
+  "visit": {
+    "enrollTx": "8d2fb34db4c9300fc8d7921c2076426de949b023f7773a265fb065013e0b36ca",
+    "visitTx": "378b93a02d7a9e11a552dee712d0ab3f12498a39556d6ec5d630411dd698bad2",
+    "earned": "19042437"
+  },
+  "withdrawal": {
+    "anchorTransactionId": "4d29b920-4c50-447e-80ba-a113bf9d1c8f",
+    "amountIn": "1.9000000",
+    "amountOut": "1.8",
+    "amountOutAsset": "iso4217:USD",
+    "fee": "0.1",
+    "anchorAccount": "GBN4NNCDGJO4XW4KQU3CBIESUJWFVBUZPOKUZHT7W7WRB7CWOA7BXVQF",
+    "paymentTx": "224d75a203934de5174189b8025d233eccb18d6df9788703f3e77091a46d0ab1",
+    "statuses": [
+      "completed"
+    ],
+    "completedAt": "2026-12-21T19:30:33.817491Z"
+  }
+}

@@ -1,8 +1,8 @@
 # Security notes: care_program self-review
 
-Scope: `contracts/care_program/src/` (`lib.rs`, `webauthn.rs`, `oracle.rs`), `contracts/webauthn/` (the assertion checks and base64url, shared), `contracts/card_account/`, `contracts/patient_account/`, `contracts/grant_receiver/` and `contracts/fx_oracle/`, plus the off-chain pieces that hold keys (`app/src/server.ts`, `app/src/delegation.ts`, `app/src/ozrelayer.ts`, `app/src/cctp.ts`, `app/src/operator.ts`, `app/scripts/setup.ts`, `app/scripts/relayer.ts`, `app/scripts/cctp.ts`). This is a self-review by the author, written the way an external audit report would be. It is not an independent audit.
+Scope: `contracts/care_program/src/` (`lib.rs`, `webauthn.rs`, `oracle.rs`), `contracts/webauthn/` (the assertion checks and base64url, shared), `contracts/card_account/`, `contracts/patient_account/`, `contracts/grant_receiver/`, `contracts/function_allowlist/` and `contracts/fx_oracle/`, plus the off-chain pieces that hold keys (`app/src/server.ts`, `app/src/delegation.ts`, `app/src/smartaccount.ts`, `app/src/anchor.ts`, `app/src/ozrelayer.ts`, `app/src/cctp.ts`, `app/src/operator.ts`, `app/scripts/setup.ts`, `app/scripts/relayer.ts`, `app/scripts/cctp.ts`, `app/scripts/offramp.ts`). This is a self-review by the author, written the way an external audit report would be. It is not an independent audit.
 
-Method: line-by-line reading against the specification, a threat model per caller and per role, and the unit tests: 50 in `contracts/care_program/src/test.rs` plus one against the built Wasm, 5 in `card_account`, 5 in `patient_account`, 4 in `grant_receiver`. Each claim marked "tested" has a named test.
+Method: line-by-line reading against the specification, a threat model per caller and per role, and the unit tests: 50 in `contracts/care_program/src/test.rs` plus one against the built Wasm, 5 in `card_account`, 5 in `patient_account`, 4 in `grant_receiver`, 6 in `function_allowlist`. Each claim marked "tested" has a named test.
 
 ## Summary
 
@@ -17,8 +17,8 @@ Method: line-by-line reading against the specification, a threat model per calle
 | F-07 | Counter ordering lets a holder of two assertions void the older one | Low | Accepted |
 | F-08 | `origin` and `crossOrigin` are not checked on-chain | Low | Accepted, checked off-chain |
 | F-09 | Enrollment accepts any 65-byte key starting with 0x04 and synced passkeys | Low | Open |
-| F-10 | Single admin key, no rotation, no upgrade path | Informational | Accepted for the MVP |
-| F-11 | Console server is unauthenticated and holds every role's key | Informational (dev tool) | Bound to 127.0.0.1 |
+| F-10 | The program's admin is a smart account whose default rule is one key | Informational | Mitigated in part: the console's key can only enroll |
+| F-11 | Console server is unauthenticated and holds the operational keys | Informational (dev tool) | Bound to 127.0.0.1 |
 | F-12 | Payout records accumulate and carry rent | Informational | Bounded TTL |
 | F-13 | The operator is trusted for the beacon and the rupiah price | Medium (trust) | Mitigated in part: price caps, day binding |
 | F-14 | An auditor alone can fail any drawn audit; an auditor and kader together can pass one | Medium (trust) | Acknowledged |
@@ -144,17 +144,29 @@ The contract binds assertions to the RP ID through `rpIdHash`. It does not check
 
 `enroll` checks only that the key starts with `0x04`. An off-curve key makes every visit for that handle fail at the signature check, a self-inflicted denial of service by the admin. Nothing rejects synced (backup-eligible) passkeys, which can be copied to other devices. Recommendation: reject authenticatorData with the BE flag (0x08) set if only device-bound cards are wanted.
 
-### F-10 Single admin key, no rotation, no upgrade (Informational)
+### F-10 The program's admin is a smart account whose default rule is one key (Informational)
 
-The admin is fixed at deploy time. Losing the key stops enrollment and role changes. Leaking it lets an attacker register their own kader and enroll their own card, then take at most one visit per enrolled handle per day, each capped by `max_visit_payout`. The contract has no upgrade function, so donors know the rules cannot change under them. A production version would put the admin behind a multisig or a smart account with context rules.
+The program's admin is fixed at deploy time. `make setup` makes it an OpenZeppelin smart account: stellar-accounts 0.8.0, the build Smart Account Kit deploys on testnet. The account has two rules:
+
+- The default rule needs the admin key. It registers kaders, auditors and clinicians, manages rules, and is the admin of every patient account (F-18).
+- The enrollment desk rule is scoped to this program and holds a second key. That key may call `enroll` and `enroll_account` and nothing else, for 30 days. The function list is enforced by this repo's `function_allowlist` policy.
+
+The console server uses only the desk key (F-11). `make demo` checks on testnet that the desk key is refused for `register_kader`, both under its own rule and under the default rule. It also checks that a rule the admin key removes stops working.
+
+What remains:
+
+- A leaked desk key still lets an attacker enroll their own card until the rule is removed or expires. With a registered kader, they could then take at most one visit per enrolled handle per day, each capped by `max_visit_payout`.
+- A leaked admin key gives every admin power, including adding rules and signers. A threshold over several holders' keys (OpenZeppelin's `simple_threshold` policy) would remove that single point. This repo uses one key.
+- A rule that has policies leaves the signer check to its policies, so `function_allowlist` requires every signer of the rule itself (`every_signer_of_the_rule_must_sign`). The smart account, its Ed25519 verifier and Smart Account Kit are OpenZeppelin's and Stellar's code and were not reviewed here.
+- The smart account can be upgraded under its default rule. The program has no upgrade function, so donors know its rules cannot change under them.
 
 ### F-11 Console server (Informational, development tool)
 
-The Hono server has no authentication and loads every role's key from `.env`: admin, operator, relayer, auditor and clinician. It binds to `127.0.0.1` by default. Setting `HOST=0.0.0.0` would let anyone on the network enroll cards, fail audits and attest outcomes. In a deployment each role signs on its own device: the auditor's and clinician's keys never sit next to the relayer.
+The Hono server has no authentication. It uses the enrollment desk, operator, relayer, auditor and clinician keys from `.env`, and never reads the admin key. In this local setup the admin key still sits in the same `.env`; in a deployment it would stay with the program holder. The server binds to `127.0.0.1` by default. Setting `HOST=0.0.0.0` would let anyone on the network enroll cards, fail audits and attest outcomes, but not register a kader, auditor or clinician. In a deployment each role signs on its own device: the auditor's and clinician's keys never sit next to the relayer.
 
 ### F-12 Storage growth (Informational)
 
-Each paid visit writes one persistent payout record that lives 30 days plus the audit window, then is archived. Archived records cost nothing until restored. The relayer pays the rent inside the visit's fee. Measured on testnet: a paid visit was charged 2,962,028 stroops (0.296 XLM) with these TTLs. The first version of this contract kept every used nonce for 120 days, and a paid visit cost 10,080,785 stroops.
+Each paid visit writes one persistent payout record that lives 30 days plus the audit window, then is archived. Archived records cost nothing until restored. The relayer pays the rent inside the visit's fee. Measured on testnet: a paid visit was charged 3,087,392 stroops (0.309 XLM) with these TTLs, on the deployment in the README. The first version of this contract kept every used nonce for 120 days, and a paid visit cost 10,080,785 stroops.
 
 ### F-13 The operator is trusted for the beacon and the price (Medium, trust)
 
@@ -183,7 +195,7 @@ For a patient enrolled through a caregiver, every visit and every audit is autho
 
 ### F-18 The admin can change an enrolled patient's caregivers (Medium, trust)
 
-`patient_account` has an admin who can add and remove caregivers at any time. The console deploys every patient account with the program admin as its admin. A card enrolled with `enroll` can never be changed, so this is a power the admin does not have over card patients: an admin can add their own card as a caregiver of an existing patient and authorize that patient's visits. Changes publish `caregiver_added` and `caregiver_removed` events. Recommendations: make the account's admin a different party from the program admin, require a registered caregiver's tap to add another, or a delay before a new caregiver can authorize.
+`patient_account` has an admin who can add and remove caregivers at any time. The console deploys every patient account with the program's admin smart account as its admin, so a change needs the admin key's default rule: the enrollment desk rule only reaches the program. A card enrolled with `enroll` can never be changed, so this is a power the admin does not have over card patients: an admin can add their own card as a caregiver of an existing patient and authorize that patient's visits. Changes publish `caregiver_added` and `caregiver_removed` events. Recommendations: make the account's admin a different party from the program admin, require a registered caregiver's tap to add another, or a delay before a new caregiver can authorize.
 
 ### F-19 A card_account authorizes whatever payload its card signs (Low, accepted)
 
@@ -228,6 +240,7 @@ One intermediate commit moved used nonces to temporary storage (two days) to cut
 
 ## Off-chain notes
 
+- `make offramp` signs the test anchor's SEP-10 challenge with the kader's key only after `WebAuth.readChallengeTx` has checked it: signed by the anchor's `SIGNING_KEY` from its stellar.toml, for this account, home domain and web auth domain, with sequence number 0 and only manage-data operations. A signed challenge therefore cannot be submitted as a payment. The JWT is kept in memory and not written to disk. The anchor's form gets fictional details (`kader@example.com`).
 - `.env` is written with mode 0600 and is gitignored. `deployments/testnet.json` holds public values only. The scripts never print secrets.
 - Error names are decoded from the deployed contract's own spec (`spec.errorCases()`), not from a hand-maintained table, so they cannot drift from the Rust enum.
 - `derToCompactLowS` range-checks r and s (0 < x < n) and always outputs low-S.
