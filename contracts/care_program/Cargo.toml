@@ -11,6 +11,7 @@ doctest = false
 
 [dependencies]
 soroban-sdk = { workspace = true }
+proof-webauthn = { path = "../webauthn" }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }

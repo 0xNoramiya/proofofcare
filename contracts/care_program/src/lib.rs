@@ -23,7 +23,8 @@
 //!   pays a one-time bonus to a kader who served the patient.
 #![no_std]
 
-mod b64;
+#[cfg(test)]
+use proof_webauthn::b64;
 mod oracle;
 #[cfg(test)]
 mod test;
@@ -220,6 +221,8 @@ enum DataKey {
     /// used: persistent entries are archived, never deleted, so a nonce stays
     /// used after the record's TTL ends.
     Payout(BytesN<16>),
+    /// The account that authorizes visits for a patient without a card.
+    PatientAccount(BytesN<32>),
     /// Paid visits per patient and kader.
     Visits(PatientKader),
     /// Outcome attested for a patient (one bonus per patient).
@@ -435,7 +438,7 @@ impl CareProgram {
             return Err(Error::InvalidPublicKey);
         }
         let key = DataKey::Patient(patient.clone());
-        if env.storage().persistent().has(&key) {
+        if is_enrolled(&env, &patient) {
             return Err(Error::AlreadyEnrolled);
         }
         let record = PatientRecord {
@@ -448,6 +451,29 @@ impl CareProgram {
         bump_instance(&env);
         PatientEnrolled { patient }.publish(&env);
         Ok(())
+    }
+
+    /// Enrolls a patient who is represented by an account (for example a
+    /// `patient_account` that delegates to caregivers' cards) instead of a
+    /// card of their own. Visits for this patient go through `record_visit_for`.
+    pub fn enroll_account(env: Env, patient: BytesN<32>, account: Address) -> Result<(), Error> {
+        load_config(&env).admin.require_auth();
+        if is_enrolled(&env, &patient) {
+            return Err(Error::AlreadyEnrolled);
+        }
+        let key = DataKey::PatientAccount(patient.clone());
+        env.storage().persistent().set(&key, &account);
+        bump_persistent(&env, &key);
+        bump_instance(&env);
+        PatientEnrolled { patient }.publish(&env);
+        Ok(())
+    }
+
+    /// The account that authorizes visits for `patient`, if enrolled that way.
+    pub fn patient_account(env: Env, patient: BytesN<32>) -> Option<Address> {
+        env.storage()
+            .persistent()
+            .get(&DataKey::PatientAccount(patient))
     }
 
     // ---------------------------------------------------------- operator
@@ -493,40 +519,17 @@ impl CareProgram {
         let persistent = env.storage().persistent();
 
         // 1. Kader registered.
-        let kader_key = DataKey::Kader(visit.kader.clone());
-        if !has_flag(&env, &kader_key) {
-            return Err(Error::KaderNotRegistered);
-        }
-        bump_persistent(&env, &kader_key);
+        check_kader(&env, &visit.kader)?;
 
-        // 2. Patient enrolled.
+        // 2. Patient enrolled with a card.
         let patient_key = DataKey::Patient(visit.patient.clone());
         let mut record: PatientRecord = persistent
             .get(&patient_key)
             .ok_or(Error::PatientNotEnrolled)?;
         bump_persistent(&env, &patient_key);
 
-        // 3. Nonce unused.
-        let payout_key = DataKey::Payout(visit.nonce.clone());
-        if persistent.has(&payout_key) {
-            return Err(Error::NonceUsed);
-        }
-
-        // 4. Today's beacon: the card cannot have signed before today began.
-        let day = today(&env);
-        let beacon: Option<BytesN<32>> = env.storage().temporary().get(&DataKey::Beacon(day));
-        if beacon.as_ref() != Some(&visit.beacon) {
-            return Err(Error::BadBeacon);
-        }
-
-        // 5. One paid visit per patient per day.
-        let day_key = DataKey::PaidToday(PatientDay {
-            patient: visit.patient.clone(),
-            day,
-        });
-        if env.storage().temporary().has(&day_key) {
-            return Err(Error::DailyLimit);
-        }
+        // 3-5. Nonce unused, today's beacon, no paid visit for this patient today.
+        let day = check_visit_day(&env, &visit)?;
 
         // 6-10. The card's assertion over this visit.
         let challenge = compute_challenge(&env, &Statement::Visit(day, visit.clone()));
@@ -541,72 +544,45 @@ impl CareProgram {
         )?;
 
         // 11. Today's tariff in token units, covered by unreserved funds.
-        let total = fiat_amount(
-            &env,
-            &config,
-            config.policy.tariff_fiat,
-            config.policy.max_visit_payout,
-        )?;
-        ensure_available(&env, &config, total)?;
+        let total = visit_total(&env, &config)?;
 
         // Effects. Any error below rolls all of them back.
         if counter_advanced {
             persistent.set(&patient_key, &record);
         }
-        set_temporary(&env, &day_key);
-        let visits_key = DataKey::Visits(PatientKader {
-            patient: visit.patient.clone(),
-            kader: visit.kader.clone(),
-        });
-        let visits: u32 = persistent.get(&visits_key).unwrap_or(0);
-        persistent.set(&visits_key, &(visits + 1));
-        persistent.extend_ttl(&visits_key, PERSISTENT_BUMP_THRESHOLD, VISITS_TTL);
+        pay_visit(&env, &config, visit, day, total)
+    }
 
-        let policy = &config.policy;
-        let upfront = total * policy.upfront_bps as i128 / BPS as i128;
-        let held = total - upfront;
-        // The draw comes from the network's PRNG at execution time, so
-        // simulation does not reveal it. It is always made and stored as a bool:
-        // both outcomes write the same keys and bytes, so resource limits set at
-        // simulation cannot be tuned to make one outcome fail.
-        let draw = env.prng().gen_range::<u64>(0..BPS as u64);
-        let audit = draw < policy.audit_rate_bps as u64;
-        let due = env.ledger().timestamp() + policy.audit_window;
-        persistent.set(
-            &payout_key,
-            &Payout {
-                kader: visit.kader.clone(),
-                patient: visit.patient.clone(),
-                held,
-                due,
-                audit,
-                status: PayoutStatus::Open,
-            },
-        );
-        let window_ledgers =
-            (policy.audit_window / LEDGER_SECONDS).min(PERSISTENT_BUMP_TO as u64) as u32;
-        let payout_ttl = PAYOUT_TTL.saturating_add(window_ledgers);
-        persistent.extend_ttl(&payout_key, payout_ttl, payout_ttl);
-        set_reserved(&env, reserved(&env) + held);
-        pay(&env, &config, &visit.kader, upfront)?;
+    /// Pays a visit for a patient represented by a patient account instead of
+    /// a card: someone who cannot tap, such as a child or a bedridden adult.
+    /// The account must authorize this exact visit. A `patient_account`
+    /// contract does so by delegating (CAP-71) to a caregiver's registered
+    /// card. Every other check and the payment are the same as `record_visit`.
+    pub fn record_visit_for(env: Env, visit: Visit) -> Result<PaidVisit, Error> {
+        let config = load_config(&env);
+        bump_instance(&env);
 
-        VisitPaid {
-            kader: visit.kader,
-            patient: visit.patient,
-            service: visit.service,
-            nonce: visit.nonce,
-            total,
-            upfront,
-            held,
-            audit,
-        }
-        .publish(&env);
-        Ok(PaidVisit {
-            total,
-            upfront,
-            held,
-            due,
-        })
+        // 1. Kader registered.
+        check_kader(&env, &visit.kader)?;
+
+        // 2. Patient enrolled with an account.
+        let account_key = DataKey::PatientAccount(visit.patient.clone());
+        let account: Address = env
+            .storage()
+            .persistent()
+            .get(&account_key)
+            .ok_or(Error::PatientNotEnrolled)?;
+        bump_persistent(&env, &account_key);
+
+        // 3-5. Nonce unused, today's beacon, no paid visit for this patient today.
+        let day = check_visit_day(&env, &visit)?;
+
+        // 6-10. The patient account authorizes this visit (its arguments).
+        account.require_auth();
+
+        // 11. Today's tariff in token units, covered by unreserved funds.
+        let total = visit_total(&env, &config)?;
+        pay_visit(&env, &config, visit, day, total)
     }
 
     // ------------------------------------------------------------- audits
@@ -634,19 +610,8 @@ impl CareProgram {
     ) -> Result<i128, Error> {
         let config = load_config(&env);
         bump_instance(&env);
-        if !has_flag(&env, &DataKey::Auditor(auditor.clone())) {
-            return Err(Error::AuditorNotRegistered);
-        }
-        auditor.require_auth();
         let persistent = env.storage().persistent();
-        let payout_key = DataKey::Payout(visit_nonce.clone());
-        let mut payout: Payout = persistent.get(&payout_key).ok_or(Error::PayoutNotFound)?;
-        if payout.status != PayoutStatus::Open || !payout.audit {
-            return Err(Error::NotSettleable);
-        }
-        if env.ledger().timestamp() > payout.due {
-            return Err(Error::AuditWindowClosed);
-        }
+        let payout = open_audit(&env, &visit_nonce, &auditor)?;
         let patient_key = DataKey::Patient(payout.patient.clone());
         let mut record: PatientRecord = persistent
             .get(&patient_key)
@@ -669,23 +634,27 @@ impl CareProgram {
         )? {
             persistent.set(&patient_key, &record);
         }
-        let amount = payout.held;
-        payout.status = PayoutStatus::Released;
-        persistent.set(&payout_key, &payout);
-        set_reserved(&env, reserved(&env) - amount);
-        pay(&env, &config, &payout.kader, amount)?;
-        AuditPassed {
-            auditor,
-            nonce: visit_nonce.clone(),
-        }
-        .publish(&env);
-        PayoutReleased {
-            kader: payout.kader,
-            nonce: visit_nonce,
-            amount,
-        }
-        .publish(&env);
-        Ok(amount)
+        release_audit(&env, &config, payout, visit_nonce, auditor)
+    }
+
+    /// `pass_audit` for a patient represented by a patient account: the
+    /// account authorizes this audit (the visit nonce and the auditor), by
+    /// delegating to a caregiver's card that is tapped again for the auditor.
+    pub fn pass_audit_for(
+        env: Env,
+        visit_nonce: BytesN<16>,
+        auditor: Address,
+    ) -> Result<i128, Error> {
+        let config = load_config(&env);
+        bump_instance(&env);
+        let payout = open_audit(&env, &visit_nonce, &auditor)?;
+        let account: Address = env
+            .storage()
+            .persistent()
+            .get(&DataKey::PatientAccount(payout.patient.clone()))
+            .ok_or(Error::PatientNotEnrolled)?;
+        account.require_auth();
+        release_audit(&env, &config, payout, visit_nonce, auditor)
     }
 
     /// A registered auditor records a failed possession check. The held share
@@ -968,6 +937,188 @@ fn pay(env: &Env, config: &Config, to: &Address, amount: i128) -> Result<(), Err
         return Err(Error::TransferFailed);
     }
     Ok(())
+}
+
+fn is_enrolled(env: &Env, patient: &BytesN<32>) -> bool {
+    let persistent = env.storage().persistent();
+    persistent.has(&DataKey::Patient(patient.clone()))
+        || persistent.has(&DataKey::PatientAccount(patient.clone()))
+}
+
+fn check_kader(env: &Env, kader: &Address) -> Result<(), Error> {
+    let kader_key = DataKey::Kader(kader.clone());
+    if !has_flag(env, &kader_key) {
+        return Err(Error::KaderNotRegistered);
+    }
+    bump_persistent(env, &kader_key);
+    Ok(())
+}
+
+/// Steps 3 to 5 of a visit: nonce unused, today's beacon, no paid visit for
+/// this patient today. Returns today's day number.
+fn check_visit_day(env: &Env, visit: &Visit) -> Result<u64, Error> {
+    // 3. Nonce unused.
+    if env
+        .storage()
+        .persistent()
+        .has(&DataKey::Payout(visit.nonce.clone()))
+    {
+        return Err(Error::NonceUsed);
+    }
+
+    // 4. Today's beacon: the visit cannot have been signed before today began.
+    let day = today(env);
+    let beacon: Option<BytesN<32>> = env.storage().temporary().get(&DataKey::Beacon(day));
+    if beacon.as_ref() != Some(&visit.beacon) {
+        return Err(Error::BadBeacon);
+    }
+
+    // 5. One paid visit per patient per day.
+    if env
+        .storage()
+        .temporary()
+        .has(&DataKey::PaidToday(PatientDay {
+            patient: visit.patient.clone(),
+            day,
+        }))
+    {
+        return Err(Error::DailyLimit);
+    }
+    Ok(day)
+}
+
+/// Step 11: today's tariff in token units, covered by unreserved funds.
+fn visit_total(env: &Env, config: &Config) -> Result<i128, Error> {
+    let total = fiat_amount(
+        env,
+        config,
+        config.policy.tariff_fiat,
+        config.policy.max_visit_payout,
+    )?;
+    ensure_available(env, config, total)?;
+    Ok(total)
+}
+
+/// The effects of a paid visit, after every check passed. Any error rolls all
+/// of them back.
+fn pay_visit(
+    env: &Env,
+    config: &Config,
+    visit: Visit,
+    day: u64,
+    total: i128,
+) -> Result<PaidVisit, Error> {
+    let persistent = env.storage().persistent();
+    set_temporary(
+        env,
+        &DataKey::PaidToday(PatientDay {
+            patient: visit.patient.clone(),
+            day,
+        }),
+    );
+    let visits_key = DataKey::Visits(PatientKader {
+        patient: visit.patient.clone(),
+        kader: visit.kader.clone(),
+    });
+    let visits: u32 = persistent.get(&visits_key).unwrap_or(0);
+    persistent.set(&visits_key, &(visits + 1));
+    persistent.extend_ttl(&visits_key, PERSISTENT_BUMP_THRESHOLD, VISITS_TTL);
+
+    let policy = &config.policy;
+    let upfront = total * policy.upfront_bps as i128 / BPS as i128;
+    let held = total - upfront;
+    // The draw comes from the network's PRNG at execution time, so
+    // simulation does not reveal it. It is always made and stored as a bool:
+    // both outcomes write the same keys and bytes, so resource limits set at
+    // simulation cannot be tuned to make one outcome fail.
+    let draw = env.prng().gen_range::<u64>(0..BPS as u64);
+    let audit = draw < policy.audit_rate_bps as u64;
+    let due = env.ledger().timestamp() + policy.audit_window;
+    let payout_key = DataKey::Payout(visit.nonce.clone());
+    persistent.set(
+        &payout_key,
+        &Payout {
+            kader: visit.kader.clone(),
+            patient: visit.patient.clone(),
+            held,
+            due,
+            audit,
+            status: PayoutStatus::Open,
+        },
+    );
+    let window_ledgers =
+        (policy.audit_window / LEDGER_SECONDS).min(PERSISTENT_BUMP_TO as u64) as u32;
+    let payout_ttl = PAYOUT_TTL.saturating_add(window_ledgers);
+    persistent.extend_ttl(&payout_key, payout_ttl, payout_ttl);
+    set_reserved(env, reserved(env) + held);
+    pay(env, config, &visit.kader, upfront)?;
+
+    VisitPaid {
+        kader: visit.kader,
+        patient: visit.patient,
+        service: visit.service,
+        nonce: visit.nonce,
+        total,
+        upfront,
+        held,
+        audit,
+    }
+    .publish(env);
+    Ok(PaidVisit {
+        total,
+        upfront,
+        held,
+        due,
+    })
+}
+
+/// The registered auditor's checks before an audit can pass: an open payout
+/// that was drawn for audit, inside its window.
+fn open_audit(env: &Env, visit_nonce: &BytesN<16>, auditor: &Address) -> Result<Payout, Error> {
+    if !has_flag(env, &DataKey::Auditor(auditor.clone())) {
+        return Err(Error::AuditorNotRegistered);
+    }
+    auditor.require_auth();
+    let payout: Payout = env
+        .storage()
+        .persistent()
+        .get(&DataKey::Payout(visit_nonce.clone()))
+        .ok_or(Error::PayoutNotFound)?;
+    if payout.status != PayoutStatus::Open || !payout.audit {
+        return Err(Error::NotSettleable);
+    }
+    if env.ledger().timestamp() > payout.due {
+        return Err(Error::AuditWindowClosed);
+    }
+    Ok(payout)
+}
+
+fn release_audit(
+    env: &Env,
+    config: &Config,
+    mut payout: Payout,
+    visit_nonce: BytesN<16>,
+    auditor: Address,
+) -> Result<i128, Error> {
+    let amount = payout.held;
+    payout.status = PayoutStatus::Released;
+    env.storage()
+        .persistent()
+        .set(&DataKey::Payout(visit_nonce.clone()), &payout);
+    set_reserved(env, reserved(env) - amount);
+    pay(env, config, &payout.kader, amount)?;
+    AuditPassed {
+        auditor,
+        nonce: visit_nonce.clone(),
+    }
+    .publish(env);
+    PayoutReleased {
+        kader: payout.kader,
+        nonce: visit_nonce,
+        amount,
+    }
+    .publish(env);
+    Ok(amount)
 }
 
 fn set_temporary(env: &Env, key: &DataKey) {

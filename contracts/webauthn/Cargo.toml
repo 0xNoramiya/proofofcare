@@ -1,0 +1,13 @@
+[package]
+name = "proof-webauthn"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "WebAuthn assertion checks for Soroban contracts: RP ID, user presence, client data, counter, P-256 signature"
+
+[lib]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }

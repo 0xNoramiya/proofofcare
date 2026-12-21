@@ -1763,3 +1763,206 @@ fn record_visit_extends_ttls() {
         assert_eq!(env.storage().instance().get_ttl(), INSTANCE_BUMP_TO);
     });
 }
+
+// ------------------------------------------- patients represented by an account
+
+/// Enrolls a patient without a card, represented by `account`. In these tests
+/// the account is a plain address whose authorization is mocked; the
+/// delegation to a caregiver's card is tested in `patient_account`.
+fn enroll_account(s: &Setup, seed: u8) -> (BytesN<32>, Address) {
+    let account = Address::generate(s.env);
+    let handle = BytesN::from_array(s.env, &[seed; 32]);
+    s.env.mock_all_auths();
+    s.client.enroll_account(&handle, &account);
+    s.env.set_auths(&[]);
+    (handle, account)
+}
+
+fn account_authorizes<'a>(
+    s: &'a Setup,
+    account: &'a Address,
+    fn_name: &'a str,
+    args: soroban_sdk::Vec<soroban_sdk::Val>,
+) {
+    s.env.mock_auths(&[MockAuth {
+        address: account,
+        invoke: &MockAuthInvoke {
+            contract: &s.contract,
+            fn_name,
+            args,
+            sub_invokes: &[],
+        },
+    }]);
+}
+
+#[test]
+fn a_patient_account_authorizes_visits_for_a_patient_without_a_card() {
+    use soroban_sdk::testutils::{AuthorizedFunction, AuthorizedInvocation};
+    let env = Env::default();
+    let s = setup_with(&env, FUNDING, policy(&env, 7_000, 0));
+    let (patient, account) = enroll_account(&s, 50);
+    assert_eq!(s.client.patient_account(&patient), Some(account.clone()));
+    let visit = visit_of(&s, &patient, &s.kader, 1);
+
+    // Without the account's authorization nothing is paid.
+    assert!(s.client.try_record_visit_for(&visit).is_err());
+    assert_eq!(s.token.balance(&s.kader), 0);
+
+    // An authorization for this visit does not pay a different kader.
+    let swapped = Visit {
+        kader: s.kader2.clone(),
+        ..visit.clone()
+    };
+    account_authorizes(
+        &s,
+        &account,
+        "record_visit_for",
+        (visit.clone(),).into_val(&env),
+    );
+    assert!(s.client.try_record_visit_for(&swapped).is_err());
+    assert_eq!(s.token.balance(&s.kader2), 0);
+
+    account_authorizes(
+        &s,
+        &account,
+        "record_visit_for",
+        (visit.clone(),).into_val(&env),
+    );
+    let paid = s.client.record_visit_for(&visit);
+    assert_eq!(
+        env.auths(),
+        std::vec![(
+            account.clone(),
+            AuthorizedInvocation {
+                function: AuthorizedFunction::Contract((
+                    s.contract.clone(),
+                    Symbol::new(&env, "record_visit_for"),
+                    (visit.clone(),).into_val(&env),
+                )),
+                sub_invocations: std::vec![],
+            }
+        )]
+    );
+    assert_eq!(paid.total, TARIFF);
+    assert_eq!(s.token.balance(&s.kader), paid.upfront);
+    assert_eq!(s.client.reserved(), paid.held);
+    assert_eq!(s.client.visits(&patient, &s.kader), 1);
+
+    // The same checks as a card tap: replay and the daily limit.
+    account_authorizes(
+        &s,
+        &account,
+        "record_visit_for",
+        (visit.clone(),).into_val(&env),
+    );
+    assert_eq!(
+        s.client.try_record_visit_for(&visit),
+        Err(Ok(Error::NonceUsed))
+    );
+    let second = visit_of(&s, &patient, &s.kader, 2);
+    account_authorizes(
+        &s,
+        &account,
+        "record_visit_for",
+        (second.clone(),).into_val(&env),
+    );
+    assert_eq!(
+        s.client.try_record_visit_for(&second),
+        Err(Ok(Error::DailyLimit))
+    );
+}
+
+#[test]
+fn a_handle_is_enrolled_with_a_card_or_with_an_account_not_both() {
+    let env = Env::default();
+    let s = setup(&env, FUNDING);
+    let (patient, account) = enroll_account(&s, 51);
+    env.mock_all_auths();
+    assert_eq!(
+        s.client.try_enroll_account(&s.patient, &account),
+        Err(Ok(Error::AlreadyEnrolled))
+    );
+    assert_eq!(
+        s.client
+            .try_enroll(&patient, &pubkey_of(&env, &card(51)), &Bytes::new(&env)),
+        Err(Ok(Error::AlreadyEnrolled))
+    );
+    // Each path accepts only its own kind of patient.
+    let card_visit = visit_for(&s, &s.kader, 1);
+    assert_eq!(
+        s.client.try_record_visit_for(&card_visit),
+        Err(Ok(Error::PatientNotEnrolled))
+    );
+    let account_visit = visit_of(&s, &patient, &s.kader, 2);
+    let a = sign(&s, &account_visit, &Params::default());
+    assert_eq!(
+        submit(&s, &account_visit, &a),
+        contract_err(Error::PatientNotEnrolled)
+    );
+
+    // Only the admin enrolls.
+    env.set_auths(&[]);
+    let stranger = BytesN::from_array(&env, &[52; 32]);
+    assert!(s.client.try_enroll_account(&stranger, &account).is_err());
+}
+
+#[test]
+fn an_audit_for_an_account_patient_needs_the_accounts_authorization() {
+    let env = Env::default();
+    let s = setup_with(&env, FUNDING, policy(&env, 7_000, BPS));
+    let (patient, account) = enroll_account(&s, 53);
+    let visit = visit_of(&s, &patient, &s.kader, 1);
+    account_authorizes(
+        &s,
+        &account,
+        "record_visit_for",
+        (visit.clone(),).into_val(&env),
+    );
+    let paid = s.client.record_visit_for(&visit);
+    assert!(drawn(&s, &visit.nonce));
+
+    let args: soroban_sdk::Vec<soroban_sdk::Val> =
+        (visit.nonce.clone(), s.auditor.clone()).into_val(&env);
+    // The auditor alone cannot pass it.
+    env.mock_auths(&[MockAuth {
+        address: &s.auditor,
+        invoke: &MockAuthInvoke {
+            contract: &s.contract,
+            fn_name: "pass_audit_for",
+            args: args.clone(),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(s
+        .client
+        .try_pass_audit_for(&visit.nonce, &s.auditor)
+        .is_err());
+
+    env.mock_auths(&[
+        MockAuth {
+            address: &s.auditor,
+            invoke: &MockAuthInvoke {
+                contract: &s.contract,
+                fn_name: "pass_audit_for",
+                args: args.clone(),
+                sub_invokes: &[],
+            },
+        },
+        MockAuth {
+            address: &account,
+            invoke: &MockAuthInvoke {
+                contract: &s.contract,
+                fn_name: "pass_audit_for",
+                args,
+                sub_invokes: &[],
+            },
+        },
+    ]);
+    assert_eq!(s.client.pass_audit_for(&visit.nonce, &s.auditor), paid.held);
+    assert_eq!(s.token.balance(&s.kader), TARIFF);
+    assert_eq!(s.client.reserved(), 0);
+    assert_eq!(
+        s.client.get_payout(&visit.nonce).unwrap().status,
+        PayoutStatus::Released
+    );
+}
