@@ -29,6 +29,13 @@ export const POLICY = {
   /** Seconds. */
   auditWindow: 120,
   minVisitsForBonus: 1,
+  /**
+   * Caps in TUSD units (7 decimals) on one visit and one bonus, whatever the
+   * oracle says: 5 and 10 TUSD, about 1.8 times today's amounts. A price that
+   * would pay more fails with PriceOutOfBounds instead of draining the program.
+   */
+  maxVisitPayout: 50_000_000n,
+  maxBonusPayout: 100_000_000n,
 } as const;
 
 /** fx_oracle settings: SEP-40 with a USD base, 14 decimals like Reflector. */

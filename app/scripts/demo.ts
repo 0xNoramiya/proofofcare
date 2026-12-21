@@ -33,7 +33,7 @@ import {
   type PaidVisit,
   type Visit,
 } from "../src/stellar.ts";
-import { ensureBeacon } from "../src/operator.ts";
+import { ensureBeacon, postRate } from "../src/operator.ts";
 import { SoftwareAuthenticator, derToCompactLowS, toHex } from "../src/webauthn.ts";
 import {
   OUTCOME_CURED,
@@ -43,6 +43,7 @@ import {
   fiatToToken,
   formatRupiah,
   formatTusd,
+  rupiahPrice,
   splitPayout,
 } from "../src/program.ts";
 import { deployContract, policyArg, runSetup } from "./setup.ts";
@@ -137,6 +138,20 @@ async function main(): Promise<void> {
     quote === expectedTotal,
     `${formatRupiah(POLICY.tariffFiat)} = ${formatTusd(quote)}`,
   );
+
+  // A wrong rate from the operator: Rp 50.000 would be 10 TUSD, above the cap.
+  const operatorOracle = await oracleClient(deployment.fxOracle.contractId, keypairFromEnv("OPERATOR_SECRET"));
+  const wrongRate = { usdIdr: 5_000, date: rate.date, source: "deliberately wrong", price: rupiahPrice(5_000) };
+  const wrongRateTx = await postRate(operatorOracle, wrongRate);
+  console.log(`    operator posts 1 USD = 5000 IDR  tx ${wrongRateTx}`);
+  const capError = simulationError(await relayProgram.quote(), spec);
+  expectThat(
+    "a price that would pay above the cap is refused",
+    capError?.name === "PriceOutOfBounds",
+    `${errText(capError)} (cap ${formatTusd(POLICY.maxVisitPayout)} per visit)`,
+  );
+  const restoredRateTx = await postRate(operatorOracle, { ...rate, price });
+  console.log(`    operator restores 1 USD = ${rate.usdIdr} IDR  tx ${restoredRateTx}`);
 
   // --------------------------------------------------------- enroll and swap
   console.log("\n[demo 2/8] Enrolling a software-authenticator patient card");
@@ -402,6 +417,7 @@ async function main(): Promise<void> {
     ...(replayRejectedTx ? { replayRejectedTx } : {}),
     replayError: replayError?.name ?? "none",
     swappedKaderError: swapError?.name ?? "none",
+    priceCap: { wrongRateTx, error: capError?.name ?? "none", restoredRateTx },
     beaconError: beaconError?.name ?? "none",
     dailyLimitError: dailyError?.name ?? "none",
     lottery: draws.map((d) => ({ visitTx: d.tx, audit: d.audit })),

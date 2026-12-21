@@ -115,6 +115,8 @@ export interface Deployment {
       auditRateBps: number;
       auditWindow: number;
       minVisitsForBonus: number;
+      maxVisitPayout: string;
+      maxBonusPayout: string;
     };
   };
   fxOracle: {
@@ -144,6 +146,8 @@ export interface DemoRecord {
   replayRejectedTx?: string;
   replayError: string;
   swappedKaderError: string;
+  /** The operator posted a rate that would pay above the cap, then the real one again. */
+  priceCap: { wrongRateTx: string; error: string; restoredRateTx: string };
   beaconError: string;
   dailyLimitError: string;
   /** Visits paid while drawing the audit lottery, with the draw for each. */

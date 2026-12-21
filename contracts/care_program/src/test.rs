@@ -30,6 +30,8 @@ const BONUS: i128 = 60_000_000; // 6 TUSD
 const FUNDING: i128 = 10_000_000_000; // 1000 TUSD
 const WINDOW: u64 = 3_600;
 const MAX_PRICE_AGE: u64 = 30 * DAY_IN_SECONDS;
+const MAX_VISIT_PAYOUT: i128 = 2 * TARIFF;
+const MAX_BONUS_PAYOUT: i128 = 2 * BONUS;
 const SERVICE_TB: u32 = 1;
 const ORIGIN_KEYS: &str = r#","origin":"http://localhost:8787","crossOrigin":false"#;
 
@@ -95,6 +97,8 @@ fn policy(env: &Env, upfront_bps: u32, audit_rate_bps: u32) -> Policy {
         audit_rate_bps,
         audit_window: WINDOW,
         min_visits_for_bonus: 2,
+        max_visit_payout: MAX_VISIT_PAYOUT,
+        max_bonus_payout: MAX_BONUS_PAYOUT,
     }
 }
 
@@ -358,6 +362,13 @@ fn drawn(s: &Setup, nonce: &BytesN<16>) -> bool {
             .get(&DataKey::Payout(nonce.clone()))
             .unwrap();
         payout.audit
+    })
+}
+
+/// The challenge a card would have signed for `visit` on another `day`.
+fn challenge_on(s: &Setup, day: u64, visit: &Visit) -> BytesN<32> {
+    s.env.as_contract(&s.contract, || {
+        compute_challenge(s.env, &Statement::Visit(day, visit.clone()))
     })
 }
 
@@ -960,18 +971,81 @@ fn a_visit_signature_is_bound_to_its_day_even_if_a_beacon_repeats() {
     let a = sign(&s, &visit, &Params::default());
     assert_eq!(submit(&s, &visit, &a), paid_in_full(&s));
 
-    // Days later the used-nonce record has expired, and a careless operator
-    // posts the same beacon value again. The old signature still fails: the
-    // day it was made on is part of what the card signed.
+    // Days later a careless operator posts the same beacon value again, and
+    // the same visit is re-signed under a fresh nonce. The old signature
+    // fails: the day it was made on is part of what the card signed.
     env.ledger().set_timestamp(NOW + 3 * DAY_IN_SECONDS);
-    env.ledger()
-        .set_sequence_number(env.ledger().sequence() + 3 * DAY_IN_LEDGERS);
-    assert!(!s.client.is_used(&visit.nonce));
     env.mock_all_auths();
     s.client.post_beacon(&visit.beacon);
     env.set_auths(&[]);
-    assert_eq!(submit(&s, &visit, &a), contract_err(Error::BadClientData));
+    let fresh = Visit {
+        nonce: BytesN::from_array(&env, &[0xee; 16]),
+        ..visit.clone()
+    };
+    let old = sign_challenge(
+        &s,
+        &s.card,
+        &challenge_on(&s, NOW / DAY_IN_SECONDS, &fresh),
+        &Params::default(),
+    );
+    assert_eq!(submit(&s, &fresh, &old), contract_err(Error::BadClientData));
     assert_eq!(s.token.balance(&s.kader), TARIFF);
+}
+
+#[test]
+fn a_nonce_stays_used_after_its_payout_record_expires() {
+    let env = Env::default();
+    let s = setup_with(&env, FUNDING, policy(&env, 7_000, 0));
+    let visit = visit_for(&s, &s.kader, 1);
+    let a = sign(&s, &visit, &Params::default());
+    let paid = submit(&s, &visit, &a).unwrap().unwrap();
+
+    // Weeks later nobody has settled the payout. A new visit that reuses the
+    // public nonce must not overwrite it, or its held share would be lost.
+    let payout_key = DataKey::Payout(visit.nonce.clone());
+    let ttl = env.as_contract(&s.contract, || {
+        env.storage().persistent().get_ttl(&payout_key)
+    });
+    for _ in 0..40 {
+        env.ledger()
+            .set_sequence_number(env.ledger().sequence() + DAY_IN_LEDGERS);
+        next_day(&s);
+    }
+    assert!(40 * DAY_IN_LEDGERS > ttl, "the payout record has expired");
+    assert!(s.client.is_used(&visit.nonce));
+    let reuse = Visit {
+        beacon: s.client.beacon().unwrap(),
+        ..visit.clone()
+    };
+    let b = sign(&s, &reuse, &Params::default());
+    assert_eq!(submit(&s, &reuse, &b), contract_err(Error::NonceUsed));
+    let payout = s.client.get_payout(&visit.nonce).unwrap();
+    assert_eq!(payout.held, paid.held);
+    assert_eq!(payout.status, PayoutStatus::Open);
+    assert_eq!(s.client.reserved(), paid.held);
+}
+
+#[test]
+fn a_wrong_price_cannot_push_a_payment_above_the_cap() {
+    let env = Env::default();
+    let s = setup(&env, FUNDING);
+    let visit = visit_for(&s, &s.kader, 1);
+    let a = sign(&s, &visit, &Params::default());
+
+    // An operator posts a price that makes one visit worth 3x the tariff.
+    s.oracle.set_price(&(3 * IDR_PRICE), &NOW);
+    assert_eq!(s.client.try_quote(), Err(Ok(Error::PriceOutOfBounds)));
+    assert_eq!(
+        submit(&s, &visit, &a),
+        contract_err(Error::PriceOutOfBounds)
+    );
+    assert!(!s.client.is_used(&visit.nonce));
+    assert_eq!(s.token.balance(&s.kader), 0);
+
+    // Exactly at the cap still pays.
+    s.oracle.set_price(&(2 * IDR_PRICE), &NOW);
+    let paid = submit(&s, &visit, &a).unwrap().unwrap();
+    assert_eq!(paid.total, MAX_VISIT_PAYOUT);
 }
 
 #[test]
@@ -1679,15 +1753,13 @@ fn record_visit_extends_ttls() {
         );
         // Daily entries are temporary: the signature only works on its day.
         let t = env.storage().temporary();
-        for key in [
-            DataKey::Used(visit.nonce.clone()),
-            DataKey::PaidToday(PatientDay {
+        assert_eq!(
+            t.get_ttl(&DataKey::PaidToday(PatientDay {
                 patient: s.patient.clone(),
                 day: NOW / DAY_IN_SECONDS,
-            }),
-        ] {
-            assert_eq!(t.get_ttl(&key), TEMPORARY_TTL);
-        }
+            })),
+            TEMPORARY_TTL
+        );
         assert_eq!(env.storage().instance().get_ttl(), INSTANCE_BUMP_TO);
     });
 }

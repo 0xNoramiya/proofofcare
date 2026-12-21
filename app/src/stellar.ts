@@ -246,6 +246,8 @@ export interface Policy {
   audit_rate_bps: number;
   audit_window: bigint;
   min_visits_for_bonus: number;
+  max_visit_payout: bigint;
+  max_bonus_payout: bigint;
 }
 
 export interface ProgramConfig {

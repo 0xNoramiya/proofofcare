@@ -113,6 +113,8 @@ export function policyArg(overrides: Partial<Record<keyof typeof POLICY, unknown
     audit_rate_bps: p.auditRateBps,
     audit_window: BigInt(p.auditWindow),
     min_visits_for_bonus: p.minVisitsForBonus,
+    max_visit_payout: p.maxVisitPayout,
+    max_bonus_payout: p.maxBonusPayout,
   };
 }
 
@@ -207,6 +209,7 @@ export async function runSetup(log: Log = console.log): Promise<Deployment> {
     `    policy    ${formatRupiah(POLICY.tariffFiat)} per visit, ${POLICY.upfrontBps / 100}% at once, ` +
       `${POLICY.auditRateBps / 100}% audited, ${POLICY.auditWindow} s window, ${formatRupiah(POLICY.bonusFiat)} bonus`,
   );
+  log(`    caps      ${formatTusd(POLICY.maxVisitPayout)} per visit, ${formatTusd(POLICY.maxBonusPayout)} per bonus`);
 
   log(`[7/9] Minting ${formatTusd(PROGRAM_FUNDING)} to the program`);
   const issuerToken = await tokenClient(tokenId, keys.issuer);
@@ -285,6 +288,8 @@ export async function runSetup(log: Log = console.log): Promise<Deployment> {
         auditRateBps: POLICY.auditRateBps,
         auditWindow: POLICY.auditWindow,
         minVisitsForBonus: POLICY.minVisitsForBonus,
+        maxVisitPayout: POLICY.maxVisitPayout.toString(),
+        maxBonusPayout: POLICY.maxBonusPayout.toString(),
       },
     },
     fxOracle: {

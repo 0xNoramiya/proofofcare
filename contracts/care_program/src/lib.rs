@@ -42,8 +42,7 @@ const INSTANCE_BUMP_THRESHOLD: u32 = 7 * DAY_IN_LEDGERS;
 const INSTANCE_BUMP_TO: u32 = 30 * DAY_IN_LEDGERS;
 const PERSISTENT_BUMP_THRESHOLD: u32 = 30 * DAY_IN_LEDGERS;
 const PERSISTENT_BUMP_TO: u32 = 120 * DAY_IN_LEDGERS;
-/// Daily entries (beacon, per-patient limit, used nonces) only matter for their
-/// own day: a visit signature is bound to the day it was made.
+/// Daily entries (beacon, per-patient limit) only matter for their own day.
 const TEMPORARY_TTL: u32 = 2 * DAY_IN_LEDGERS;
 /// A payout record only needs to outlive its audit window and settlement.
 const PAYOUT_TTL: u32 = 30 * DAY_IN_LEDGERS;
@@ -123,6 +122,11 @@ pub struct Policy {
     pub audit_window: u64,
     /// Paid visits a kader needs with a patient before an outcome bonus.
     pub min_visits_for_bonus: u32,
+    /// Most one visit can pay in token units, whatever the oracle says. Bounds
+    /// the damage of a wrong or manipulated price.
+    pub max_visit_payout: i128,
+    /// Most one outcome bonus can pay in token units.
+    pub max_bonus_payout: i128,
 }
 
 #[contracttype]
@@ -212,8 +216,9 @@ enum DataKey {
     Auditor(Address),
     Clinician(Address),
     Patient(BytesN<32>),
-    /// A visit nonce was used (temporary: the signature only works on its day).
-    Used(BytesN<16>),
+    /// One per paid visit, keyed by its nonce. Its existence marks the nonce
+    /// used: persistent entries are archived, never deleted, so a nonce stays
+    /// used after the record's TTL ends.
     Payout(BytesN<16>),
     /// Paid visits per patient and kader.
     Visits(PatientKader),
@@ -262,6 +267,8 @@ pub enum Error {
     InsufficientFunds = 24,
     BeaconAlreadyPosted = 25,
     InvalidOutcome = 26,
+    /// The converted amount is above the policy's cap for one payment.
+    PriceOutOfBounds = 27,
 }
 
 #[contractevent]
@@ -375,6 +382,8 @@ impl CareProgram {
             || policy.audit_rate_bps > BPS
             || policy.audit_window == 0
             || policy.max_price_age == 0
+            || policy.max_visit_payout <= 0
+            || policy.max_bonus_payout < 0
         {
             panic_with_error!(&env, Error::InvalidPolicy);
         }
@@ -498,8 +507,8 @@ impl CareProgram {
         bump_persistent(&env, &patient_key);
 
         // 3. Nonce unused.
-        let used_key = DataKey::Used(visit.nonce.clone());
-        if env.storage().temporary().has(&used_key) {
+        let payout_key = DataKey::Payout(visit.nonce.clone());
+        if persistent.has(&payout_key) {
             return Err(Error::NonceUsed);
         }
 
@@ -532,11 +541,15 @@ impl CareProgram {
         )?;
 
         // 11. Today's tariff in token units, covered by unreserved funds.
-        let total = fiat_amount(&env, &config, config.policy.tariff_fiat)?;
+        let total = fiat_amount(
+            &env,
+            &config,
+            config.policy.tariff_fiat,
+            config.policy.max_visit_payout,
+        )?;
         ensure_available(&env, &config, total)?;
 
         // Effects. Any error below rolls all of them back.
-        set_temporary(&env, &used_key);
         if counter_advanced {
             persistent.set(&patient_key, &record);
         }
@@ -559,7 +572,6 @@ impl CareProgram {
         let draw = env.prng().gen_range::<u64>(0..BPS as u64);
         let audit = draw < policy.audit_rate_bps as u64;
         let due = env.ledger().timestamp() + policy.audit_window;
-        let payout_key = DataKey::Payout(visit.nonce.clone());
         persistent.set(
             &payout_key,
             &Payout {
@@ -785,7 +797,12 @@ impl CareProgram {
             return Err(Error::NotEligible);
         }
         let amount = if config.policy.bonus_fiat > 0 {
-            fiat_amount(&env, &config, config.policy.bonus_fiat)?
+            fiat_amount(
+                &env,
+                &config,
+                config.policy.bonus_fiat,
+                config.policy.max_bonus_payout,
+            )?
         } else {
             0
         };
@@ -809,7 +826,12 @@ impl CareProgram {
     /// Today's tariff in token units at the oracle's current price.
     pub fn quote(env: Env) -> Result<i128, Error> {
         let config = load_config(&env);
-        fiat_amount(&env, &config, config.policy.tariff_fiat)
+        fiat_amount(
+            &env,
+            &config,
+            config.policy.tariff_fiat,
+            config.policy.max_visit_payout,
+        )
     }
 
     pub fn today(env: Env) -> u64 {
@@ -868,10 +890,9 @@ impl CareProgram {
         has_flag(&env, &DataKey::Clinician(clinician))
     }
 
-    /// Whether a visit nonce was used. Kept for two days, longer than the one
-    /// day on which the visit's signature is valid.
+    /// Whether a visit nonce was used, that is, a payout exists for it.
     pub fn is_used(env: Env, nonce: BytesN<16>) -> bool {
-        env.storage().temporary().has(&DataKey::Used(nonce))
+        env.storage().persistent().has(&DataKey::Payout(nonce))
     }
 
     pub fn config(env: Env) -> Config {
@@ -894,7 +915,7 @@ fn compute_challenge(env: &Env, statement: &Statement) -> BytesN<32> {
     env.crypto().sha256(&data).into()
 }
 
-fn fiat_amount(env: &Env, config: &Config, fiat_amount: i128) -> Result<i128, Error> {
+fn fiat_amount(env: &Env, config: &Config, fiat_amount: i128, cap: i128) -> Result<i128, Error> {
     let (price, oracle_decimals) = oracle::fresh_price(
         env,
         &config.oracle,
@@ -905,6 +926,9 @@ fn fiat_amount(env: &Env, config: &Config, fiat_amount: i128) -> Result<i128, Er
     let amount = oracle::fiat_to_token(fiat_amount, &price, oracle_decimals, token_decimals)?;
     if amount <= 0 {
         return Err(Error::PriceUnavailable);
+    }
+    if amount > cap {
+        return Err(Error::PriceOutOfBounds);
     }
     Ok(amount)
 }

@@ -207,6 +207,7 @@ const ERROR_TEXT: Record<string, string> = {
   PriceUnavailable: "The rupiah price is missing from the oracle.",
   StalePrice: "The rupiah price in the oracle is too old.",
   InsufficientFunds: "The program does not have enough unreserved TUSD.",
+  PriceOutOfBounds: "At the oracle's price this payment would exceed the program's cap. Check the posted rate.",
   InvalidOutcome: "Unknown outcome code.",
   InvalidSignature: "The signature does not verify against the enrolled card.",
   OriginMismatch: "The assertion was made on a different origin than this server.",
