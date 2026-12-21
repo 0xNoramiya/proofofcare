@@ -63,7 +63,7 @@ Screenshots from `make e2e`: the real web app on a Pixel 7 viewport, with Chrome
 | Patient card in `make demo` | **Simulated.** A software P-256 authenticator in Node that emits the same bytes as a U2F key over NFC. |
 | Patient card in `make e2e` | **Simulated.** Chrome's virtual authenticator driving the real web UI twice: U2F over NFC on a phone viewport, then CTAP2 over USB on a desktop viewport. |
 | Patient card on a real Android phone | **Real hardware run pending.** Checklist in [docs/hardware-run.md](docs/hardware-run.md). Results go in "Real hardware runs" below. |
-| USB security key (YubiKey) in a desktop browser | **Real hardware run pending.** Same checklist, USB section. |
+| USB security key (YubiKey) in a desktop browser | **Real.** A YubiKey over USB, in a Windows desktop browser, enrolled and signed a visit that paid the kader on testnet. The replay failed on-chain. Hashes in "Real hardware runs" below. |
 | Console and relayer server | **Real code**, local development server without login (binds to 127.0.0.1). |
 | Patients | **Fictional** labels ("Patient A") and random handles. |
 | Everything in "Designed, not built" | **Designed only.** No code in this repo. |
@@ -134,15 +134,15 @@ The paid visit was charged 1,629,919 stroops (0.163 XLM) in network fees, includ
 
 ### Real hardware runs
 
-To be filled in after each hardware run ([docs/hardware-run.md](docs/hardware-run.md)).
+Checklists in [docs/hardware-run.md](docs/hardware-run.md). The USB run used the canonical deployment above. Its signed authenticatorData shows user present, no user verification, and signature counter 7.
 
 | Item | Android phone + NFC card | USB security key (YubiKey) |
 |------|--------------------------|----------------------------|
-| Browser | _pending_ | _pending_ |
-| `care_program` contract | _pending_ | _pending_ |
-| Enroll | _pending_ | _pending_ |
-| Paid visit | _pending_ | _pending_ |
-| Replay rejected | _pending_ | _pending_ |
+| Browser | _pending_ | Desktop browser on Windows, `http://localhost:8787` |
+| `care_program` contract | _pending_ | [`CACIBNRP…AOOTOS`](https://stellar.expert/explorer/testnet/contract/CACIBNRP46FCPXGXTAB2M2TUPYHLPCP34KU373VWLNR3RQYS74AOOTOS) |
+| Enroll | _pending_ | [`b694ba16…35761a75`](https://stellar.expert/explorer/testnet/tx/b694ba163cda881272dca1fc89e8f01a8537847a549fadc9f4238c9b35761a75) |
+| Paid visit | _pending_ | [`3b273183…3f16c790`](https://stellar.expert/explorer/testnet/tx/3b27318300d9584e6f99abe48d748f551481d2197a10ced770da8b8b3f16c790) (3 TUSD) |
+| Replay rejected | _pending_ | [`d71dbb6f…0a3c409d`](https://stellar.expert/explorer/testnet/tx/d71dbb6f421b70694db4c6a503f9eee4fbd4847c23402f1c9f6870cf0a3c409d) (`NonceUsed`) |
 | Video | _pending_ | _pending_ |
 
 ## Threat model
