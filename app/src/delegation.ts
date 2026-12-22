@@ -3,7 +3,6 @@
 // and delegates to registered caregivers' `card_account`s. A caregiver taps
 // their own card over the authorization payload; the relayer submits.
 import {
-  Account,
   Address,
   BASE_FEE,
   Keypair,
@@ -138,10 +137,10 @@ export function credentialAddress(entry: xdr.SorobanAuthorizationEntry): string 
  *    footprint covers both accounts), assembles and signs as the relayer.
  */
 export async function beginDelegated(server: rpc.Server, relayer: Keypair, call: DelegatedCall): Promise<PendingDelegatedCall> {
-  const sequence = (await server.getAccount(relayer.publicKey())).sequenceNumber();
-  // `build()` advances the account's sequence, so every build starts from a fresh copy.
-  const build = (auth?: xdr.SorobanAuthorizationEntry[]) =>
-    new TransactionBuilder(new Account(relayer.publicKey(), sequence), {
+  // The sequence number is read for each build: the relayer may send other
+  // visitors' transactions between this challenge and the tap.
+  const build = async (auth?: xdr.SorobanAuthorizationEntry[]) =>
+    new TransactionBuilder(await server.getAccount(relayer.publicKey()), {
       fee: BASE_FEE,
       networkPassphrase: TESTNET.networkPassphrase,
     })
@@ -149,7 +148,7 @@ export async function beginDelegated(server: rpc.Server, relayer: Keypair, call:
       .setTimeout(300)
       .build();
 
-  const recorded = await server.simulateTransaction(build());
+  const recorded = await server.simulateTransaction(await build());
   const failed = simulationFailure(recorded);
   if (failed) throw failed;
   const success = recorded as rpc.Api.SimulateTransactionSuccessResponse;
@@ -184,7 +183,7 @@ export async function beginDelegated(server: rpc.Server, relayer: Keypair, call:
       if (!cosigner) throw new Error(`no signer for the authorization of ${address ?? entry.credentials.type}`);
       signed.push(await authorizeEntry(entry, cosigner, validUntil, TESTNET.networkPassphrase));
     }
-    const raw = build(signed);
+    const raw = await build(signed);
     const enforced = await server.simulateTransaction(raw);
     const refused = simulationFailure(enforced);
     if (refused) throw refused;
