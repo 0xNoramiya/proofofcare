@@ -29,6 +29,20 @@ document.addEventListener("keydown", (e) => {
     site.querySelector<HTMLButtonElement>(".menu-toggle")?.focus();
   }
 });
+/**
+ * Whether the server has a newer version of the site than this tab. A deploy
+ * removes the files an older tab still asks for. A new home page no longer
+ * names this script, so a reloaded tab never reloads again.
+ */
+async function outdated(): Promise<boolean> {
+  try {
+    const home = await fetch("/", { cache: "no-store" });
+    return home.ok && !(await home.text()).includes(new URL(import.meta.url).pathname);
+  } catch {
+    return false;
+  }
+}
+
 let controller = new AbortController();
 async function route(languageChanged = false) {
   const hash = location.hash;
@@ -67,7 +81,9 @@ async function route(languageChanged = false) {
       if (!signal.aborted) await renderConsole(workspace, lang, page, signal);
     }
   } catch {
+    const reload = await outdated();
     if (signal.aborted) return;
+    if (reload) return location.reload();
     // A connection can drop before a route's assets have arrived.
     workspace.innerHTML = `<main class="wrap section">
       <h1 role="alert">${t("Couldn’t load the app", "Aplikasi gagal dimuat")}</h1>

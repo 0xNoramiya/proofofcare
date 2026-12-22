@@ -340,6 +340,40 @@ async function test(browser: Browser, origin: string, size: string, width: numbe
   }
 }
 
+/** A tab opened before a deploy: the files it asks for next are gone. */
+async function testDeploy(browser: Browser, origin: string) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(6_000);
+  let loads = 0;
+  let deployed = false;
+  let gone = true;
+  page.on("load", () => loads++);
+  await page.route("**/api/**", (route) => route.abort());
+  await page.route("**/assets/demo-*.js", (route) => (gone ? route.fulfill({ status: 404, body: "" }) : route.continue()));
+  await page.route(origin + "/", async (route) => {
+    // The new version is served to the check, then to the reload.
+    if (!deployed) return route.continue();
+    if (route.request().isNavigationRequest()) gone = false;
+    else return route.fulfill({ contentType: "text/html", body: '<script type="module" src="/assets/index-new.js"></script>' });
+    return route.continue();
+  });
+  const open = (hash: string) => page.evaluate((to) => void (location.hash = to), hash);
+  await page.goto(origin);
+  // A missing file without a new version is an error, not a reason to reload.
+  await open("#/demo");
+  await page.getByText("Couldn’t load the app").waitFor();
+  assert.equal(loads, 1);
+  await open("#top");
+  await page.locator("html:not(.in-app)").waitFor();
+  deployed = true;
+  await open("#/demo");
+  await page.getByRole("heading", { name: "Make the first tap." }).waitFor();
+  assert.equal(loads, 2);
+  assert.equal(new URL(page.url()).hash, "#/demo");
+  await page.close();
+  console.log("Passed a deploy while a tab was open");
+}
+
 const server = await preview({ preview: { host: "127.0.0.1", port: 0, proxy: {} } });
 const address = server.httpServer.address();
 assert(address && typeof address === "object");
@@ -351,6 +385,7 @@ try {
       test(browser, origin, "desktop", 1440, 960),
       test(browser, origin, "tablet", 820, 1080),
       test(browser, origin, "mobile", 390, 844),
+      testDeploy(browser, origin),
     ]);
     if (axe) console.log(`Scanned ${scans} screens with axe-core`);
     assert(!errors.length, errors.join("\n"));
