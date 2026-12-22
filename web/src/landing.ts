@@ -10,6 +10,7 @@ function evidence(t: Translator) {
         ["usb", t("Visit signed on desktop", "Kunjungan di desktop"), "1.9042437 TUSD"],
         ["usbReplay", t("Same signature retried", "Tanda tangan dikirim ulang"), "NonceUsed (#3)"],
         ["usbAudit", t("Second tap for auditor", "Tap kedua saat audit"), t("Released", "Dicairkan")],
+        ["usbPhone", t("Visit signed on an Android phone", "Kunjungan di ponsel Android"), "1.9042437 TUSD"],
       ],
     ],
     [
@@ -94,8 +95,8 @@ function questions(t: Translator) {
     [
       t("Is this ready for a field program?", "Apakah ini sudah siap digunakan di lapangan?"),
       t(
-        "This is a prototype on Stellar testnet, paying in a test token called TUSD. The USB flow has run on a desktop. Android hardware, a physical NFC card, role separation, lost-card revocation, a licensed rupiah payout partner and a field pilot are still ahead.",
-        "Ini masih prototipe di Stellar testnet dengan token uji bernama TUSD. Kunci USB sudah diuji di desktop. Uji perangkat Android dan kartu NFC fisik, pemisahan peran, pencabutan kartu hilang, mitra penyaluran rupiah berizin, serta uji lapangan masih diperlukan.",
+        "This is a prototype on Stellar testnet, paying in a test token called TUSD. A USB key has signed visits on a desktop and on an Android phone. A physical NFC card, role separation, lost-card revocation, a licensed rupiah payout partner and a field pilot are still ahead.",
+        "Ini masih prototipe di Stellar testnet dengan token uji bernama TUSD. Kunci USB sudah diuji di desktop dan ponsel Android. Uji kartu NFC fisik, pemisahan peran, pencabutan kartu hilang, mitra penyaluran rupiah berizin, serta uji lapangan masih diperlukan.",
       ),
     ],
   ];
@@ -203,7 +204,7 @@ export function landing(lang: Lang) {
        <div>
          <p class="eyebrow">${records}</p>
          <h2>${t("Check the receipts.", "Periksa transaksinya.")}</h2>
-         <p>${t("These are recorded Stellar testnet transactions from separate runs. USB was tested on a desktop with a physical key. NFC has only been tested with a virtual card.", "Ini adalah transaksi Stellar testnet dari beberapa pengujian. Kunci USB fisik diuji di desktop. NFC baru diuji dengan kartu virtual.")}</p>
+         <p>${t("These are recorded Stellar testnet transactions from separate runs. A physical USB key was tested on a desktop and on an Android phone. NFC has only been tested with a virtual card.", "Ini adalah transaksi Stellar testnet dari beberapa pengujian. Kunci USB fisik diuji di desktop dan ponsel Android. NFC baru diuji dengan kartu virtual.")}</p>
          <a class="text-link" href="${repository}#deployment-on-testnet" target="_blank" rel="noopener">${t("View technical details", "Lihat detail teknis")} ${icon("out", 18)}</a>
        </div>
        <div class="record-book">${evidence(t)}<p>${t("Links open Stellar Expert. Testnet resets can remove older records.", "Tautan membuka Stellar Expert. Data lama dapat terhapus saat testnet diatur ulang.")}</p></div>
