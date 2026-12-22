@@ -33,6 +33,8 @@ export interface Patient {
   enrollTx: string;
   /** Enrolled through a caregiver: the caregiver's card taps for this patient. */
   caregiver: boolean;
+  /** The key was made in a visitor's browser (testcard.ts), not by a card. */
+  testCard: boolean;
 }
 
 /** A grant's deposit address (the program's address with the grant ID) and what it received. */
@@ -58,6 +60,7 @@ export interface Challenge {
   rpId: string;
   credentialId: string;
   caregiver: boolean;
+  testCard: boolean;
   kader: string;
   service: number;
 }
@@ -81,6 +84,8 @@ export interface PaidVisit extends Balances {
   audit: boolean;
   /** End of the audit window, unix seconds (ledger time). */
   due: number;
+  /** The server's clock when it answered, unix seconds. */
+  now: number;
   kader: string;
   patientLabel: string;
 }
@@ -104,6 +109,7 @@ export interface AuditChallenge {
   challenge: string;
   rpId: string;
   credentialId: string;
+  testCard: boolean;
   auditor: string;
 }
 
@@ -166,12 +172,14 @@ type Assertion = { authenticatorData: string; clientDataJSON: string; signatureD
 export const api = {
   config: () => call<AppConfig>("GET", "/api/config"),
   patients: () => call<Patient[]>("GET", "/api/patients"),
-  enroll: (credentialId: string, publicKeySpki: string, caregiver = false) =>
-    call<EnrollResult>("POST", "/api/enroll", { credentialId, publicKeySpki, caregiver }),
+  enroll: (
+    key: { credentialId: string; publicKeySpki: string },
+    options: { caregiver?: boolean; testCard?: boolean } = {},
+  ) => call<EnrollResult>("POST", "/api/enroll", { ...key, ...options }),
   challenge: (patient: string, service: number) =>
     call<Challenge>("POST", "/api/visit/challenge", { patient, service }),
   submit: (body: { nonce: string } & Assertion) => call<PaidVisit>("POST", "/api/visit/submit", body),
-  replay: () => call<ReplayResult>("POST", "/api/visit/replay"),
+  replay: (nonce: string) => call<ReplayResult>("POST", "/api/visit/replay", { nonce }),
   payouts: () => call<{ now: number; payouts: PayoutRow[] }>("GET", "/api/payouts"),
   grants: () => call<{ grants: Grant[] }>("GET", "/api/grants"),
   auditChallenge: (nonce: string) => call<AuditChallenge>("POST", "/api/audit/challenge", { nonce }),

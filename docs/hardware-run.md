@@ -26,7 +26,7 @@ make e2e          # terminal 2: a virtual NFC card, then a virtual USB key, thro
 ## 2. YubiKey on a desktop
 
 1. Keep `make dev` running.
-2. Plug the key into the same computer and open **http://localhost:8787** in Chrome or Edge, then **Open app**. The tag at the top must say **Stellar testnet**. If it says **Sample data**, you are in the sample app, which reads no key: **Use a real USB key or card** at the top leads out. `localhost` is a secure context, so WebAuthn works without HTTPS. The RP ID is `localhost`.
+2. Plug the key into the same computer and open **http://localhost:8787** in Chrome or Edge, then **Open app**. The tag at the top must say **Stellar testnet**. `localhost` is a secure context, so WebAuthn works without HTTPS. The RP ID is `localhost`.
    - On Windows with WSL2: run `make dev` inside WSL and open the address in the Windows browser. WSL2 forwards `localhost` to Windows, and the browser reaches the key through Windows. WSL itself cannot see USB keys, so a browser inside WSL would not find it.
 3. **Enroll**, then **Enroll a new card**. The browser or operating system shows a security key prompt. Touch the key when it blinks. The page shows **Enrolled as Patient X** with the enroll transaction.
 4. **Visit**, select that patient, click **Tap patient card**, touch the key. The page shows **Paid** with the upfront share (70% of the rupiah tariff in TUSD), the share held for the audit window, whether the visit was drawn for audit, the kader balance before and after, and the transaction.

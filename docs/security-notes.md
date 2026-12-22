@@ -172,6 +172,8 @@ The Hono server has no authentication. It uses the enrollment desk, operator, re
 
 That is also true of a console hosted as in [deploy.md](deploy.md). It holds test tokens only, gets the five keys it uses and not the admin's, issuer's or kaders', and has its own contracts. On a public origin it limits requests per address and transactions per day, and it sends transactions one at a time, because concurrent requests would reuse the relayer's sequence number and overwrite each other's list entries. The limits slow abuse down; many addresses get around them.
 
+The console also offers a test card: a P-256 key that the visitor's browser makes and keeps in local storage, for people without a FIDO2 card. The contract accepts whatever public key the enrollment desk enrolls and cannot tell a software key from a card, because registration asks for no attestation. The console marks such patients from what the browser reports, so the mark is a label and not a check. A real program would enroll only cards it hands out, and could verify their attestation at the desk.
+
 In a real program each role signs on its own device: the auditor's and clinician's keys never sit next to the relayer.
 
 ### F-12 Storage growth (Informational)

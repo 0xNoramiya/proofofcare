@@ -122,6 +122,18 @@
   margin-top: 10px;
   font-size: 15px;
 }
+.stub .external {
+  white-space: nowrap;
+}
+.demo-clock {
+  min-height: 1.5em;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.demo-status {
+  width: 100%;
+}
 .demo-bottom {
   margin: 24px 0;
   color: var(--muted);

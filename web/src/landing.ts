@@ -109,7 +109,6 @@ export function landing(lang: Lang) {
   const demo = t("Try the demo", "Coba demo");
   const faq = t("FAQ", "Tanya jawab");
   const open = t("Open app", "Buka aplikasi");
-  const sample = t("Sample app", "Aplikasi contoh");
   const actions = `<a href="#/demo" class="btn primary">${icon("play", 17)} ${demo}</a>`;
   const chapters = [
     [
@@ -182,8 +181,8 @@ export function landing(lang: Lang) {
       </div>
       <div class="card-print">
         <a href="#/demo" class="card-face"><span class="sr">${demo} · </span>${careCard(t)}</a>
-        <div class="print-cta">${actions}<p>${t("Interactive simulation · No equipment needed", "Simulasi interaktif · Tanpa alat khusus")}</p>
-          <a href="#/enroll" class="text-link">${t("Have a security key? Use it in the live app", "Punya kunci keamanan? Pakai di aplikasi langsung")} ${icon("arrow", 18)}</a></div>
+        <div class="print-cta">${actions}<p>${t("Real testnet transactions · No card or key needed", "Transaksi nyata di testnet · Tanpa kartu atau kunci")}</p>
+          <a href="#/enroll" class="text-link">${t("Have a security key? Use it in the app", "Punya kunci keamanan? Pakai di aplikasi")} ${icon("arrow", 18)}</a></div>
       </div>
     </section>
     <section id="field">
@@ -219,7 +218,6 @@ export function landing(lang: Lang) {
     ${brand}
     <a class="text-link" href="#/demo">${demo} ${icon("arrow", 18)}</a>
     <a class="text-link" href="#/enroll">${open} ${icon("arrow", 18)}</a>
-    <a class="text-link" href="#/app/visit">${sample} ${icon("arrow", 18)}</a>
     <a class="text-link" href="${repository}" target="_blank" rel="noopener">GitHub ${icon("out", 18)}</a>
     <a class="text-link" href="#top">${t("Back to top", "Ke atas")} ${icon("up", 18)}</a>
   </div></footer>`;

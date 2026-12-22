@@ -280,20 +280,6 @@
 .visit-notice:not(:empty) {
   margin-bottom: 28px;
 }
-.sample-note {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-  margin-bottom: 24px;
-  padding: 10px 16px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  font-size: 15px;
-}
-.sample-note > span {
-  flex: 1 1 220px;
-}
 .empty {
   display: grid;
   text-align: center;
@@ -559,6 +545,12 @@
   margin-bottom: 14px;
   font-size: 14px;
 }
+.tap-area .main-cta + button {
+  margin-top: 12px;
+}
+.tap-area .btn.outline {
+  width: 100%;
+}
 .main-cta {
   width: 100%;
   min-height: 58px;
@@ -599,9 +591,18 @@
 .enroll-content .hint {
   margin: 14px 0 8px;
 }
-.enroll-content > .btn {
+.enroll-content > .btn,
+.test-card .btn {
   width: 100%;
   margin-top: 14px;
+}
+.test-card {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+.test-card .text-link {
+  margin-top: 10px;
 }
 .enrollment-list li {
   display: flex;

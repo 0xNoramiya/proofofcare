@@ -1,5 +1,6 @@
-import type { Grant, OutcomeRow, PayoutRow, TxResult } from "../api.ts";
+import { api, type Grant, type OutcomeRow, type PayoutRow, type TxResult } from "../api.ts";
 import { short } from "../shared.ts";
+import { tap as tapCard } from "../testcard.ts";
 import {
   a,
   action,
@@ -13,6 +14,7 @@ import {
   h,
   hint,
   labelFor,
+  LEDGER_LAG,
   loading,
   run,
   searchField,
@@ -23,10 +25,6 @@ import {
   tx,
   type Context,
 } from "./ui.ts";
-import { readCard } from "./visits.ts";
-
-// Keep the console's original grace period for ledger time after the deadline.
-const LEDGER_LAG = 10;
 
 function filterList(ctx: Context, labels: Record<string, string>, list: HTMLElement) {
   const { t } = ctx;
@@ -93,18 +91,14 @@ function grantRecord(ctx: Context, g: Grant) {
 }
 
 async function grants(ctx: Context, host: HTMLElement) {
-  const { local, t, client } = ctx;
+  const { t } = ctx;
   try {
-    const { grants } = await client.grants();
+    const { grants } = await api.grants();
     host.replaceChildren(
       box(
         "head-line",
         h("h2", {}, t("Grant funding", "Dana hibah")),
-        h(
-          "span",
-          { class: "tag" },
-          local ? t("Recorded testnet · 21 Dec 2026", "Arsip testnet · 21 Des 2026") : "Stellar testnet",
-        ),
+        h("span", { class: "tag" }, "Stellar testnet"),
       ),
       hint(
         t(
@@ -112,19 +106,12 @@ async function grants(ctx: Context, host: HTMLElement) {
           "Setoran memiliki ID hibah. Semua hibah masuk ke satu kumpulan dana. Kunjungan tidak bisa dikaitkan ke satu donatur.",
         ),
       ),
-      local
-        ? hint(
-            t(
-              "These are archived deposits, independent of the simulated payouts above.",
-              "Setoran ini adalah arsip, terpisah dari simulasi pembayaran di atas.",
-            ),
-          )
-        : hint(
-            t(
-              "Totals cover deposits found in the available event history.",
-              "Total mencakup setoran dari riwayat peristiwa yang tersedia.",
-            ),
-          ),
+      hint(
+        t(
+          "Totals cover deposits found in the available event history.",
+          "Total mencakup setoran dari riwayat peristiwa yang tersedia.",
+        ),
+      ),
       grants.length
         ? box("grant-grid", ...grants.map((g) => grantRecord(ctx, g)))
         : empty(t("No grants found.", "Belum ada hibah.")),
@@ -144,7 +131,7 @@ function key(row: PayoutRow) {
 }
 
 export async function payouts(ctx: Context) {
-  const { host, t, cfg, client, ready, local } = ctx;
+  const { host, t, cfg } = ctx;
   const grantPanel = box("panel grants", loading(t));
   const items = h("ul", { class: "payment-rows" });
   const queue = box("stack", loading(t));
@@ -157,13 +144,13 @@ export async function payouts(ctx: Context) {
     box("stack", queue, grantPanel),
   );
   void grants(ctx, grantPanel);
-  const { now, payouts: rows } = await client.payouts();
+  const { now, payouts: rows } = await api.payouts();
   if (ctx.signal.aborted) return;
   if (!rows.length) {
     queue.replaceChildren(
       empty(
         t("No paid visits yet.", "Belum ada kunjungan berbayar."),
-        a(ctx.link("visit"), "btn primary", t("New visit", "Kunjungan baru")),
+        a("#/visit", "btn primary", t("New visit", "Kunjungan baru")),
       ),
     );
     return;
@@ -215,9 +202,6 @@ export async function payouts(ctx: Context) {
             `The program pays ${cfg.upfrontPercent}% immediately and holds the rest for ${cfg.auditWindow} seconds. ${cfg.auditPercent}% of visits need a second tap for an auditor.`,
             `Program langsung membayar ${cfg.upfrontPercent}% dan menahan sisanya selama ${cfg.auditWindow} detik. ${cfg.auditPercent}% kunjungan perlu tap kedua di depan auditor.`,
           ),
-          local
-            ? t(" The simulation alternates audit selections.", " Simulasi memakai kedua alur secara bergantian.")
-            : "",
         ),
       ),
     );
@@ -255,11 +239,8 @@ export async function payouts(ctx: Context) {
     const tap = action(
       "btn primary small",
       glyph("waves", 17),
-      local
-        ? t("Simulate audit tap", "Simulasi tap audit")
-        : t("Patient taps for the auditor", "Pasien tap untuk auditor"),
+      t("Patient taps for the auditor", "Pasien tap untuk auditor"),
     );
-    tap.disabled = !ready;
     const fail = action("text-link danger", t("Fail audit", "Gagalkan audit"));
     const settle = action("btn outline small", t("Settle", "Selesaikan"));
     const buttons = [tap, fail, settle];
@@ -274,7 +255,7 @@ export async function payouts(ctx: Context) {
     };
     settle.onclick = () =>
       void run(ctx, buttons, out, t("Settling…", "Menyelesaikan…"), async () => {
-        const r = await client.settle(p.nonce);
+        const r = await api.settle(p.nonce);
         if (r.status === "Released")
           finish(r, r.status, t(`Released ${p.heldDisplay} to the kader`, `${p.heldDisplay} dicairkan ke kader`));
         else if (r.status === "Failed")
@@ -293,16 +274,14 @@ export async function payouts(ctx: Context) {
         ctx,
         buttons,
         out,
-        local
-          ? t("Simulating the second tap…", "Menyimulasikan tap kedua…")
-          : t("Tap the same patient or caregiver card…", "Tempelkan kartu pasien atau pendamping yang sama…"),
+        t("Tap the same patient or caregiver card…", "Tempelkan kartu pasien atau pendamping yang sama…"),
         async () => {
-          const challenge = await client.auditChallenge(p.nonce);
+          const challenge = await api.auditChallenge(p.nonce);
           if (ctx.signal.aborted) return;
-          const assertion = await readCard(ctx, challenge);
+          const assertion = await tapCard(challenge);
           if (ctx.signal.aborted) return;
           out.replaceChildren(loading(t));
-          const r = await client.passAudit({ nonce: p.nonce, ...assertion });
+          const r = await api.passAudit({ nonce: p.nonce, ...assertion });
           finish(
             r,
             "Released",
@@ -321,7 +300,7 @@ export async function payouts(ctx: Context) {
         t("Confirm failure", "Konfirmasi gagal"),
         () =>
           void run(ctx, buttons, out, t("Returning the hold…", "Mengembalikan dana…"), async () => {
-            const r = await client.failAudit(p.nonce);
+            const r = await api.failAudit(p.nonce);
             finish(
               r,
               "Failed",
@@ -364,8 +343,8 @@ export async function payouts(ctx: Context) {
 }
 
 export async function outcomes(ctx: Context) {
-  const { host, t, cfg, client } = ctx;
-  const rows = await client.outcomes();
+  const { host, t, cfg } = ctx;
+  const rows = await api.outcomes();
   const labels = {
     all: t("All patients", "Semua pasien"),
     0: t("No paid visits", "Belum dibayar"),
@@ -403,7 +382,7 @@ export async function outcomes(ctx: Context) {
             t("Confirm outcome", "Sahkan hasil"),
             () =>
               void run(ctx, buttons, out, t("Recording outcome…", "Mencatat hasil…"), async () => {
-                const r = await client.attest(p.handle, code);
+                const r = await api.attest(p.handle, code);
                 row.dataset.status = String(code);
                 chip.textContent = label;
                 actions.replaceChildren();
@@ -445,7 +424,7 @@ export async function outcomes(ctx: Context) {
         ? filterList(ctx, labels, list)
         : empty(
             t("No enrolled patients.", "Belum ada pasien terdaftar."),
-            a(ctx.link("enroll"), "btn primary", t("Enroll a card", "Daftarkan kartu")),
+            a("#/enroll", "btn primary", t("Enroll a card", "Daftarkan kartu")),
           ),
     ),
   );

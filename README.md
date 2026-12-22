@@ -2,7 +2,7 @@
 
 **No tap, no pay.** A community health worker (kader) is paid from a donor-funded Stellar contract only when the patient taps their own FIDO2 NFC card, or touches a USB security key, and its WebAuthn signature is verified on-chain. The tariff is set in rupiah and converted at an on-chain price. Part of each payment waits for a randomly drawn audit, and a clinician-attested treatment outcome pays a bonus.
 
-**Try it:** [proofofcare.fly.dev](https://proofofcare.fly.dev) has a guided demo and a sample app that need no equipment. **Open app** is the [live console](https://proofofcare.fly.dev/#/enroll): enroll a USB security key there, then record visits on Stellar testnet with it.
+**Try it:** [proofofcare.fly.dev](https://proofofcare.fly.dev/#/demo) has a guided visit that needs no card or key: your browser makes a test card, and its tap pays a kader on Stellar testnet. **Open app** is the [full console](https://proofofcare.fly.dev/#/enroll). Enroll a USB security key there, or choose **Use a test card**.
 
 ## The problem, and who it is for
 
@@ -92,6 +92,7 @@ Screenshots from `make e2e`: the real web app on a Pixel 7 viewport, with Chrome
 | Auditor and clinician | **Real contract roles, simulated people.** Each is a registered testnet account, but one local console holds the auditor's and clinician's keys (security notes F-11) |
 | Patient card in `make demo` | **Simulated.** A software P-256 authenticator in Node that emits the same bytes as a U2F key over NFC |
 | Patient card in `make e2e` | **Simulated.** Chrome's virtual authenticator driving the real web UI twice: U2F over NFC on a phone viewport, then CTAP2 over USB on a desktop viewport |
+| Test card on the website | **Real transactions, simulated card.** A P-256 key that the visitor's browser makes and keeps in its local storage ([testcard.ts](web/src/testcard.ts)). It signs the same bytes as a FIDO2 card, and the contract checks them in the same way. It proves no physical card: a click sets the user-present flag. The console marks these patients "Test card" |
 | NFC card on a real phone | **Not tested on hardware.** No NFC card was available. NFC is covered only by Chrome's virtual NFC authenticator in `make e2e` |
 | USB security key (YubiKey) in a desktop browser | **Real, on the current contract**, hashes below. A YubiKey over USB, in Chrome on Windows, enrolled and signed a visit that paid the kader on testnet, and the replay failed on-chain. A second tap of the key for an audit is pending |
 | YubiKey over USB-C on an Android phone | **Planned.** Checklist in [docs/hardware-run.md](docs/hardware-run.md) |
@@ -154,7 +155,7 @@ make offramp    # optional: a kader cashes out a USDC visit payment at Stellar's
 make zk         # optional: privacy mode, a batch of visits paid against one RISC Zero proof (about 20 minutes, needs make setup)
 ```
 
-Plug a USB security key into the same computer, open `http://localhost:8787/#/visit` in Chrome or Edge, enroll the key, then record a visit. The Payouts tab runs audits and settlements, and the Outcomes tab attests outcomes. On an Android phone with the key in its USB-C port, forward the port over wireless debugging first (`adb reverse tcp:8787 tcp:8787`). Full checklists: [docs/hardware-run.md](docs/hardware-run.md). Check without hardware: keep `make dev` running and run `make e2e`. Hosting the console on a public address: [docs/deploy.md](docs/deploy.md).
+Plug a USB security key into the same computer, open `http://localhost:8787/#/enroll` in Chrome or Edge, enroll the key, then record a visit. Without a key, choose **Use a test card**. The Payouts tab runs audits and settlements, and the Outcomes tab attests outcomes. On an Android phone with the key in its USB-C port, forward the port over wireless debugging first (`adb reverse tcp:8787 tcp:8787`). Full checklists: [docs/hardware-run.md](docs/hardware-run.md). Check without hardware: keep `make dev` running and run `make e2e`. Hosting the console on a public address: [docs/deploy.md](docs/deploy.md).
 
 ## Deployment on testnet
 

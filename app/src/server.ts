@@ -132,6 +132,8 @@ interface PatientEntry {
   credentialId: string;
   enrollTx: string;
   enrolledAt: string;
+  /** The key was made in a visitor's browser, not by a card. Reported by the browser: the contract cannot tell. */
+  testCard?: boolean;
   /** Set for a patient enrolled through a caregiver: the patient's account and the caregiver card's account. */
   account?: string;
   accountTx?: string;
@@ -222,10 +224,13 @@ const PENDING_MAX = 100;
 const pendingVisits = new Map<string, Pending<Visit>>();
 /** Delegated calls waiting for the caregiver's tap, keyed by `visit:` or `audit:` and the visit nonce. */
 const pendingDelegated = new Map<string, Pending<PendingDelegatedCall>>();
-let lastPaid:
+/** Paid visits by nonce, kept so a visitor can send their own signature again. The oldest are dropped first. */
+const REPLAY_MAX = 100;
+const replayable = new Map<
+  string,
   | { kind: "card"; args: RecordVisitArgs; tx: Awaited<ReturnType<CareProgram["record_visit"]>> }
   | { kind: "delegated"; tx: Transaction }
-  | undefined;
+>();
 
 function prune<T>(pending: Map<string, Pending<T>>): void {
   const now = Date.now();
@@ -531,6 +536,7 @@ app.post("/api/enroll", async (c) => {
     credentialId: credB64,
     enrollTx: "",
     enrolledAt: new Date().toISOString(),
+    ...(body.testCard === true ? { testCard: true } : {}),
   };
   if (body.caregiver === true) {
     // The card belongs to a caregiver: it becomes a Stellar account, and the
@@ -563,7 +569,7 @@ app.post("/api/enroll", async (c) => {
   }
   save(PATIENTS_PATH, [...patients, entry]);
   console.log(
-    `enrolled ${entry.label} handle=${entry.handle} tx=${entry.enrollTx}` +
+    `enrolled ${entry.label}${entry.testCard ? " (test card)" : ""} handle=${entry.handle} tx=${entry.enrollTx}` +
       (entry.account ? ` account=${entry.account} caregiver=${entry.caregiverAccount}` : ""),
   );
   return c.json({
@@ -586,12 +592,13 @@ app.post("/api/enroll", async (c) => {
 
 app.get("/api/patients", (c) =>
   c.json(
-    loadPatients().map(({ handle, label, credentialId, enrollTx, account }) => ({
+    loadPatients().map(({ handle, label, credentialId, enrollTx, account, testCard }) => ({
       handle,
       label,
       credentialId,
       enrollTx,
       caregiver: Boolean(account),
+      testCard: Boolean(testCard),
     })),
   ),
 );
@@ -633,6 +640,7 @@ app.post("/api/visit/challenge", async (c) => {
     rpId: config.rpId,
     credentialId: patient.credentialId,
     caregiver: Boolean(delegated),
+    testCard: Boolean(patient.testCard),
     kader,
     service,
   });
@@ -656,14 +664,18 @@ app.post("/api/visit/submit", async (c) => {
     ({ hash, events } = out);
     paid = (spec.funcResToNative("record_visit_for", out.returnValue) as contract.Result<PaidVisit>).unwrap();
     pendingDelegated.delete(`visit:${nonce}`);
-    lastPaid = { kind: "delegated", tx };
+    replayable.set(nonce, { kind: "delegated", tx });
   } else {
     const args: RecordVisitArgs = { visit: pending.value, ...assertionArgs(body) };
     const tx = await relayProgram.record_visit(args);
     const out = await signAndSubmit(tx, spec, send);
     ({ hash, events } = out);
     paid = out.result.unwrap();
-    lastPaid = { kind: "card", args, tx };
+    replayable.set(nonce, { kind: "card", args, tx });
+  }
+  for (const oldest of replayable.keys()) {
+    if (replayable.size <= REPLAY_MAX) break;
+    replayable.delete(oldest);
   }
   // The draw is not in the return value: only the VisitPaid event carries it.
   const audit = visitDrawnForAudit(events, programId);
@@ -693,6 +705,7 @@ app.post("/api/visit/submit", async (c) => {
     tariffDisplay: formatRupiah(BigInt(policy.tariffFiat)),
     audit,
     due: Number(paid.due),
+    now: Math.floor(Date.now() / 1000),
     kader,
     patientLabel: pending.label,
     ...balances(before, after),
@@ -700,12 +713,13 @@ app.post("/api/visit/submit", async (c) => {
 });
 
 app.post("/api/visit/replay", async (c) => {
-  if (!lastPaid) throw new BadRequest("no paid visit to replay yet");
+  const paid = replayable.get(str(await jsonBody(c), "nonce"));
+  if (!paid) throw new BadRequest("this visit's signature is no longer kept; record a new visit to replay it");
   // 1. Simulation: what any honest client sees before sending.
   const simulation =
-    lastPaid.kind === "card"
-      ? (await relayProgram.record_visit(lastPaid.args)).simulation
-      : await stellarRpc.simulateTransaction(lastPaid.tx);
+    paid.kind === "card"
+      ? (await relayProgram.record_visit(paid.args)).simulation
+      : await stellarRpc.simulateTransaction(paid.tx);
   if (!(simulation && "error" in simulation)) {
     return c.json({ error: { name: "Unexpected", message: "Replay simulated successfully." } }, 500);
   }
@@ -713,7 +727,7 @@ app.post("/api/visit/replay", async (c) => {
   // 2. On-chain: send it anyway with the paid visit's footprint, so the
   //    rejection is a failed transaction anyone can look up.
   let onChain: { txHash: string; explorerUrl: string; error: string } | undefined;
-  const built = lastPaid.kind === "card" ? lastPaid.tx.built : lastPaid.tx;
+  const built = paid.kind === "card" ? paid.tx.built : paid.tx;
   if (built) {
     const failed = await resendWithoutSimulation(relayer, built);
     if (failed.hash) {
@@ -838,6 +852,7 @@ app.post("/api/audit/challenge", async (c) => {
     challenge: base64urlEncode(challenge),
     rpId: config.rpId,
     credentialId: patient.credentialId,
+    testCard: Boolean(patient.testCard),
     auditor,
   });
 });

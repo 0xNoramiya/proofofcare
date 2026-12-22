@@ -1,9 +1,10 @@
-// Run against the built site only. Stop requests outside this process, including the API.
+// Runs the built site against a fake console server (fake-server.ts). No request leaves this process.
 import { strict as assert } from "node:assert";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { preview } from "vite";
+import { fakeServer } from "./fake-server.ts";
 
 const shots = process.env.SHOTS;
 const axe = process.env.AXE_SOURCE;
@@ -39,7 +40,12 @@ async function test(browser: Browser, origin: string, size: string, width: numbe
     reducedMotion: "reduce",
   });
   const start = new Date("2026-12-22T02:15:00Z");
-  await page.clock.setFixedTime(start);
+  let time = start.getTime();
+  const wait = async (seconds: number) => {
+    time += seconds * 1000;
+    await page.clock.setFixedTime(new Date(time));
+  };
+  await wait(0);
   page.setDefaultTimeout(6_000);
   if (axe) await page.addInitScript({ path: axe });
   page.on("pageerror", (err) => errors.push(String(err)));
@@ -48,6 +54,17 @@ async function test(browser: Browser, origin: string, size: string, width: numbe
     if (url.origin === origin && !url.pathname.startsWith("/api/")) return route.continue();
     errors.push("Unexpected request " + url.pathname);
     return route.abort();
+  });
+  const stopServer = await fakeServer(page, () => time);
+  // A real card or key signs through the browser: here it only answers.
+  await page.addInitScript({
+    content: `{
+      const bytes = new ArrayBuffer(1);
+      const signed = { authenticatorData: bytes, clientDataJSON: bytes, signature: bytes };
+      const made = { getPublicKeyAlgorithm: () => -7, getPublicKey: () => bytes };
+      navigator.credentials.get = async () => ({ response: signed });
+      navigator.credentials.create = async () => ({ rawId: new ArrayBuffer(32), response: made });
+    }`,
   });
   const snap = (name: string, full = false) => check(page, `${size}-${name}`, full);
   const button = (name: string) => page.getByRole("button", { name, exact: true });
@@ -85,7 +102,6 @@ async function test(browser: Browser, origin: string, size: string, width: numbe
     await page.locator("select[data-lang]:visible").blur();
     await snap("beranda");
     await setLanguage("en");
-    // "Open app" is the console that reads real keys; the sample says it does not.
     for (const place of [".head-actions", ".print-cta", ".site-foot"]) {
       assert.equal(await page.locator(`${place} a[href="#/enroll"]`).count(), 1);
     }
@@ -104,41 +120,81 @@ async function test(browser: Browser, origin: string, size: string, width: numbe
       await page.locator(".tap-card").tap();
     }
     await heading("What did the tap prove?");
+    assert.equal(await page.locator(".stub a.external").count(), 2);
     await demo("replay").click();
-    await page.getByText(/Duplicate blocked/).waitFor();
+    await page.getByText(/Duplicate blocked \(NonceUsed\)/).waitFor();
     await snap("verified");
     await demo("next").click();
     await heading("The worker gets paid.");
+    await page.getByText("This one was drawn.").waitFor();
     await snap("payment");
     await demo("next").click();
     await heading("One more tap.");
+    await page.getByText("The window closes in 120 s").waitFor();
     await snap("audit");
-    await demo("expire").click();
-    await heading("The hold goes back.");
-    await page.getByText("8.0957563").waitFor();
-    await button("Back").click();
+    // A payment under way survives a change of language.
+    await setLanguage("id");
+    await heading("Tempelkan lagi.");
+    await setLanguage("en");
     await demo("tap").press("Enter");
     await heading("The full share is paid.");
     await snap("receipt");
-    await page.getByRole("link", { name: "Explore the sample app" }).click();
+    // The second visit is not drawn: the rest is released after the window.
+    await button("New visit").click();
+    await demo("tap").click();
+    await heading("What did the tap prove?");
+    await demo("next").click();
+    await page.getByText("This one was not drawn.").waitFor();
+    await demo("next").click();
+    await heading("No second tap needed.");
+    assert(await demo("settle").isDisabled());
+    await snap("not-drawn");
+    await wait(131);
+    await demo("settle").click();
+    await heading("The full share is paid.");
+    // The third is drawn, and nobody taps in time.
+    await button("New visit").click();
+    await demo("tap").click();
+    await demo("next").click();
+    await demo("next").click();
+    await heading("One more tap.");
+    await wait(121);
+    await heading("The window closed.");
+    assert(await demo("settle").isDisabled());
+    await wait(10);
+    await demo("settle").click();
+    await heading("The hold goes back.");
+    await snap("returned");
+    await page.getByRole("link", { name: "See it in the app" }).click();
+    await heading("Payouts and audits");
+    await nav("Visit").click();
     await heading("New visit");
-    await page.getByRole("link", { name: "Use a real USB key or card" }).waitFor();
+    // This browser's own test cards come first; they were all used today.
+    assert.match((await page.locator(".choice:has(:checked)").textContent())!, /Patient I.*Your test card/);
     await snap("visit");
+    await button("Tap test card").click();
+    await page.getByText(/Already paid today/).waitFor();
+    await snap("daily-limit");
     const find = page.getByRole("searchbox");
     await find.fill("missing");
     await page.getByText(/No matching patient/).waitFor();
-    assert(await button("Simulate card tap").isDisabled());
+    assert(await button("Tap patient card").isDisabled());
     await find.fill("");
+    // One button makes a test card and selects it.
+    await button("Make another test card").click();
+    await page.locator(".choice:has(:checked)", { hasText: "Patient J" }).waitFor();
+    await button("Tap test card").click();
+    await page.locator("[data-audit=not-drawn]").waitFor();
     await nav("Enroll").click();
     await heading("Enroll a card");
-    await snap("enroll");
+    await snap("enroll", true);
     await button("Enroll a new card").click();
-    await page.getByText("Enrolled as Patient 007").waitFor();
-    await button("Enroll with a caregiver's card").click();
-    await page.getByText("Enrolled as Patient 008").waitFor();
+    await page.getByText("Enrolled as Patient K").waitFor();
+    await button("Use a test card as the caregiver’s").click();
+    await page.getByText("Enrolled as Patient L").waitFor();
     await page.getByRole("link", { name: "Start a visit" }).click();
-    await page.locator(".choice:has(:checked) .via").waitFor();
-    await button("Simulate card tap").click();
+    await page.locator(".selection", { hasText: "Caregiver’s card" }).waitFor();
+    await button("Tap test card").click();
     await heading("Paid 1.9042437 TUSD");
     await snap("paid");
     await button("Replay this signature").click();
@@ -147,29 +203,40 @@ async function test(browser: Browser, origin: string, size: string, width: numbe
     const rows = page.locator(".payout");
     await rows.first().waitFor();
     await page.locator(".grant-address").first().waitFor();
-    assert.equal(await rows.first().locator(".choice-label").textContent(), "Patient 008");
+    assert.equal(await rows.first().locator(".choice-label").textContent(), "Patient L");
     await snap("payouts");
     if (size === "desktop") await snap("grants", true);
-    await rows.first().getByRole("button", { name: "Simulate audit tap" }).click();
+    await rows.first().getByRole("button", { name: "Patient taps for the auditor" }).click();
     await rows
       .first()
       .getByText(/Audit passed/)
       .waitFor();
+    // A card or key that is not a test card signs through the browser.
+    await nav("Visit").click();
+    await page.getByRole("radio", { name: /^Patient K/ }).check();
+    await button("Tap patient card").click();
+    await page.locator("[data-audit=not-drawn]").waitFor();
+    await nav("Visit").click();
+    await page.getByRole("radio", { name: /^Patient F/ }).check();
+    await button("Tap patient card").click();
+    await page.locator("[data-audit=drawn]").waitFor();
+    await page.getByRole("link", { name: "Payouts and audits" }).click();
     await button("Fail audit").first().click();
     await page.keyboard.press("Escape");
     await button("Fail audit").first().click();
     await button("Confirm failure").click();
     await page.getByText(/Audit failed/).waitFor();
-    await button("Settle").first().click();
-    await page.getByText(/Released .* to the kader/).waitFor();
+    const patientK = page.locator(".payout", { hasText: "Patient K" });
+    assert(await patientK.getByRole("button", { name: "Settle" }).isDisabled());
+    await wait(131);
+    await patientK.getByRole("button", { name: "Settle" }).click();
+    await patientK.getByText(/Released .* to the kader/).waitFor();
     const filter = page.getByLabel("Filter by status");
-    await filter.selectOption("Released");
-    assert.equal(await page.locator(".payout:visible").count(), 4);
     await filter.selectOption("Failed");
-    assert.equal(await page.locator(".payout:visible").count(), 2);
+    assert.equal(await page.locator(".payout:visible").count(), 3);
     await nav("Outcomes").click();
     await heading("Treatment outcomes");
-    assert.equal(await page.locator(".payout:visible").count(), 8);
+    assert.equal(await page.locator(".payout:visible").count(), 12);
     await snap("outcomes");
     await button("Cured").first().click();
     await page.getByRole("dialog").waitFor();
@@ -179,28 +246,10 @@ async function test(browser: Browser, origin: string, size: string, width: numbe
     await button("Treatment completed").first().click();
     await button("Confirm outcome").click();
     await page.locator(".success").nth(1).waitFor();
-    await nav("Visit").click();
-    await page.getByRole("radio", { name: /^Patient 008/ }).check();
-    await button("Simulate card tap").click();
-    await page.getByText(/Already paid today/).waitFor();
-    await snap("daily-limit");
-    await page.getByRole("radio", { name: /^Patient 007/ }).check();
-    await button("Simulate card tap").click();
-    await page.locator("[data-audit=not-drawn]").waitFor();
-    await page.getByRole("link", { name: "Payouts and audits" }).click();
-    await rows.first().getByRole("button", { name: "Settle" }).waitFor();
-    assert(await rows.first().getByRole("button", { name: "Settle" }).isDisabled());
-    await page.clock.setFixedTime(new Date(start.getTime() + 131_000));
-    await rows.first().getByRole("button", { name: "Settle" }).click();
-    await rows
-      .first()
-      .getByText(/Released .* to the kader/)
-      .waitFor();
     await nav("Program").click();
     await heading("Program details");
     await snap("program");
-    await button("Reset sample data").click();
-    await button("Reset").click();
+    await nav("Visit").click();
     await heading("New visit");
     await setLanguage("id");
     await heading("Kunjungan baru");
@@ -208,27 +257,29 @@ async function test(browser: Browser, origin: string, size: string, width: numbe
     await snap("kunjungan");
     await page.context().setOffline(true);
     await page.getByText(/Luring/).waitFor();
-    await button("Simulasikan tap").click();
-    await heading("Dibayar 1.9042437 TUSD");
+    await button("Tempelkan kartu uji").click();
+    await page.getByText(/Periksa koneksi/).waitFor();
     await page.context().setOffline(false);
     await setLanguage("en");
+    await heading("New visit");
+    await stopServer();
     // Test the disconnected and empty states without a real console.
     await page.route("**/api/**", (route) => route.abort());
-    await page.goto(origin + "/#/visit");
+    await page.reload();
     await heading("Records unavailable");
     await snap("unavailable");
-    const { config } = JSON.parse(readFileSync(new URL("../src/console/snapshot.json", import.meta.url), "utf8"));
+    const { config } = JSON.parse(readFileSync(new URL("snapshot.json", import.meta.url), "utf8"));
     await page.route("**/api/config", (route) => route.fulfill({ json: config }));
     await page.route("**/api/patients", (route) => route.fulfill({ json: [] }));
     await button("Try again").click();
     await page.getByText(/No cards enrolled yet/).waitFor();
     await snap("empty");
     // A payment that ends after its page was left still reaches the visitor.
-    const patient = { handle: "ab".repeat(32), label: "Patient 001", credentialId: "AAAA", enrollTx: "", caregiver: false };
+    const patient = { handle: "ab".repeat(32), label: "Patient 001", credentialId: "AAAA", enrollTx: "", caregiver: false, testCard: false };
     const paid = {
       ...{ nonce: "cd".repeat(16), txHash: "", explorerUrl: "", kader: config.kader, patientLabel: patient.label },
       ...{ totalDisplay: "2.7 TUSD", upfrontDisplay: "1.9 TUSD", heldDisplay: "0.8 TUSD", tariffDisplay: "Rp 50.000" },
-      ...{ audit: false, due: 1, kaderBalanceBeforeDisplay: "0 TUSD", kaderBalanceAfterDisplay: "1.9 TUSD" },
+      ...{ audit: false, due: 1, now: 1, kaderBalanceBeforeDisplay: "0 TUSD", kaderBalanceAfterDisplay: "1.9 TUSD" },
     };
     const challenge = { ...patient, nonce: paid.nonce, challenge: "AAAA", rpId: config.rpId, kader: config.kader, service: 1 };
     let answer = () => {};
@@ -241,11 +292,6 @@ async function test(browser: Browser, origin: string, size: string, width: numbe
       await new Promise<void>((resolve) => (answer = resolve));
       if (refuse) return route.fulfill({ status: 422, json: { error: { name: "DailyLimit", code: 13, message: "" } } });
       return route.fulfill({ json: paid });
-    });
-    await page.evaluate(() => {
-      const bytes = new ArrayBuffer(1);
-      const response = { authenticatorData: bytes, clientDataJSON: bytes, signature: bytes };
-      navigator.credentials.get = () => Promise.resolve({ response } as unknown as Credential);
     });
     const payThenLeave = async (leave: () => Promise<void>) => {
       const sent = page.waitForRequest("**/api/visit/submit");
@@ -268,7 +314,8 @@ async function test(browser: Browser, origin: string, size: string, width: numbe
     await page.getByText(/Already paid today/).waitFor();
     console.log(`Passed ${size} (${width} × ${height})`);
   } catch (err) {
-    console.error("Stopped at", page.url(), await page.title());
+    const alerts = await page.locator("[role=alert]").allTextContents();
+    console.error("Stopped at", size, page.url(), await page.title(), ...alerts);
     throw err;
   } finally {
     await page.close();
@@ -281,13 +328,12 @@ assert(address && typeof address === "object");
 try {
   const browser = await chromium.launch();
   try {
-    for (const [name, width, height] of [
-      ["desktop", 1440, 960],
-      ["tablet", 820, 1080],
-      ["mobile", 390, 844],
-    ] as const) {
-      await test(browser, `http://127.0.0.1:${address.port}`, name, width, height);
-    }
+    const origin = `http://127.0.0.1:${address.port}`;
+    await Promise.all([
+      test(browser, origin, "desktop", 1440, 960),
+      test(browser, origin, "tablet", 820, 1080),
+      test(browser, origin, "mobile", 390, 844),
+    ]);
     if (axe) console.log(`Scanned ${scans} screens with axe-core`);
     assert(!errors.length, errors.join("\n"));
   } finally {

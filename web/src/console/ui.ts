@@ -1,4 +1,4 @@
-import { ApiError, type api, type AppConfig, type TxResult } from "../api.ts";
+import { ApiError, type AppConfig, type TxResult } from "../api.ts";
 import { icon, type Icon } from "../icons.ts";
 import { short, type Translator } from "../shared.ts";
 
@@ -7,10 +7,7 @@ type Attrs = Record<string, string | boolean | ((event: Event) => void)>;
 
 export interface Context {
   t: Translator;
-  local: boolean;
   cfg: AppConfig;
-  client: typeof api;
-  link: (page: string) => string;
   signal: AbortSignal;
   refresh: () => void;
   host: HTMLElement;
@@ -45,6 +42,8 @@ export const external = (url: string, ...content: Child[]) =>
     ...content,
     glyph("out", 15),
   );
+/** Seconds to wait after a deadline: ledger time trails the clock. */
+export const LEDGER_LAG = 10;
 export const statusBox = () => h("div", { class: "status", "aria-live": "polite" });
 export const labelFor = (t: Translator, label: string) => label.replace(/^Patient /, t("Patient ", "Pasien "));
 export const time = (s: number) =>
@@ -85,6 +84,10 @@ export function errorBox(t: Translator, error: unknown, explorer?: string) {
     NotAllowedError: t(
       "The card prompt closed or timed out. Keep the card nearby and try again. If this card or key was never enrolled here, enroll it first.",
       "Permintaan kartu ditutup atau waktunya habis. Siapkan kartu lalu coba lagi. Jika kartu atau kunci ini belum terdaftar di sini, daftarkan dahulu.",
+    ),
+    TestCardElsewhere: t(
+      "This test card was made in another browser, and only that browser can tap it. Use your own test card.",
+      "Kartu uji ini dibuat di peramban lain dan hanya bisa dipakai di sana. Gunakan kartu uji Anda sendiri.",
     ),
     InvalidStateError: t(
       "This key is already registered. Use its existing entry.",
@@ -132,8 +135,8 @@ export function errorBox(t: Translator, error: unknown, explorer?: string) {
       "Terlalu banyak permintaan dari alamat ini. Tunggu beberapa menit lalu coba lagi.",
     ),
     DailyBudget: t(
-      "This site has sent all its transactions for today. It opens again at 07:00 WIB (00:00 UTC). The sample app still works.",
-      "Batas transaksi situs ini untuk hari ini sudah tercapai. Dibuka lagi pukul 07.00 WIB (00.00 UTC). Aplikasi contoh tetap bisa digunakan.",
+      "This site has sent all its transactions for today. It opens again at 07:00 WIB (00:00 UTC).",
+      "Batas transaksi situs ini untuk hari ini sudah tercapai. Dibuka lagi pukul 07.00 WIB (00.00 UTC).",
     ),
     BonusAlreadyPaid: t("The bonus was paid already. Refresh the list.", "Bonus telah dibayar. Muat ulang daftar."),
     NotEligible: t(
@@ -188,7 +191,7 @@ export async function run(
   }
   out.replaceChildren(loading(ctx.t, message));
   try {
-    if (!ctx.local && !navigator.onLine) throw new TypeError();
+    if (!navigator.onLine) throw new TypeError();
     await task();
   } catch (e) {
     if (!ctx.signal.aborted) out.replaceChildren(errorBox(ctx.t, e, ctx.cfg.explorer));

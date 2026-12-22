@@ -1,6 +1,7 @@
-import type { PaidVisit, Patient } from "../api.ts";
-import { createCardCredential, signWithCard } from "../card.ts";
+import { api, type PaidVisit, type Patient } from "../api.ts";
+import { createCardCredential } from "../card.ts";
 import { careCard, short } from "../shared.ts";
+import { enrollTestCard, holdsTestCard, tap } from "../testcard.ts";
 import {
   a,
   action,
@@ -23,19 +24,15 @@ import {
   type Context,
 } from "./ui.ts";
 
-const last = new Map<boolean, PaidVisit>();
-const selected = new Map<boolean, string>();
-export function clearVisit(local: boolean) {
-  last.delete(local);
-  selected.delete(local);
-  unseen.delete(local);
-}
+let last: PaidVisit | undefined;
+let selected: string | undefined;
 
 /** How a payment ended after its page was left, until the receipt is opened or another visit starts. */
-export const unseen = new Map<boolean, { paid: PaidVisit } | { error: unknown }>();
+type Ended = { paid: PaidVisit } | { error: unknown };
+export let unseen: Ended | undefined;
 export const VISIT_ENDED = "visit-ended";
-function endedElsewhere(local: boolean, ended: { paid: PaidVisit } | { error: unknown }) {
-  unseen.set(local, ended);
+function setUnseen(ended?: Ended) {
+  unseen = ended;
   window.dispatchEvent(new Event(VISIT_ENDED));
 }
 
@@ -44,12 +41,19 @@ function via(ctx: Context, p: Patient) {
   return p.caregiver ? t("Caregiver’s card", "Kartu pendamping") : t("Patient’s card", "Kartu pasien");
 }
 
+function cardTag(ctx: Context, p: Patient) {
+  const { t } = ctx;
+  if (!p.caregiver && !p.testCard) return null;
+  const test = holdsTestCard(p.credentialId) ? t("Your test card", "Kartu uji Anda") : t("Test card", "Kartu uji");
+  return h("span", { class: "via" }, p.caregiver && glyph("people", 15), p.testCard ? test : via(ctx, p));
+}
+
 function identity(ctx: Context, p: Patient) {
   return box(
     "patient-info",
     h("strong", { class: "choice-label" }, labelFor(ctx.t, p.label)),
     h("span", { class: "code" }, short(p.handle, 6)),
-    p.caregiver && h("span", { class: "via" }, glyph("people", 15), via(ctx, p)),
+    cardTag(ctx, p),
   );
 }
 
@@ -57,7 +61,7 @@ function patientTitle(ctx: Context, count: number) {
   return box(
     "head-line",
     h("h2", {}, ctx.t("Select a patient", "Pilih pasien"), " ", h("span", { class: "count" }, String(count))),
-    a(ctx.link("enroll"), "text-link", glyph("plus", 16), ctx.t("Enroll", "Daftar")),
+    a("#/enroll", "text-link", glyph("plus", 16), ctx.t("Enroll", "Daftar")),
   );
 }
 
@@ -68,8 +72,10 @@ export function split(upfront: number) {
 }
 
 export async function visit(ctx: Context) {
-  const { local, client, link, host, t, ready, cfg } = ctx;
-  const patients = (await client.patients()).reverse();
+  const { host, t, ready, cfg } = ctx;
+  // Newest first, with this browser's own test cards on top.
+  const enrolled = (await api.patients()).reverse();
+  const patients = [true, false].flatMap((own) => enrolled.filter((p) => holdsTestCard(p.credentialId) === own));
   const heading = title(t("Field work · Kader", "Tugas kader"), t("New visit", "Kunjungan baru"));
   if (!patients.length) {
     host.replaceChildren(
@@ -78,7 +84,7 @@ export async function visit(ctx: Context) {
         "panel",
         empty(
           t("No cards enrolled yet.", "Belum ada kartu terdaftar."),
-          a(link("enroll"), "btn primary", t("Enroll the first card", "Daftarkan kartu pertama")),
+          a("#/enroll", "btn primary", t("Enroll the first card", "Daftarkan kartu pertama")),
         ),
       ),
     );
@@ -91,6 +97,14 @@ export async function visit(ctx: Context) {
   const summary = box("selection");
   const help = hint("");
   const submit = action("btn primary main-cta");
+  const hasTestCard = patients.some((p) => holdsTestCard(p.credentialId));
+  const makeTestCard = action(
+    hasTestCard ? "text-link" : "btn outline",
+    glyph("plus", 16),
+    hasTestCard
+      ? t("Make another test card", "Buat kartu uji lain")
+      : t("No card or key? Make a test card", "Tidak punya kartu atau kunci? Buat kartu uji"),
+  );
   const form = h("form", { class: "two-panels visit-layout" });
   const service = h("input", { type: "hidden", id: "service", name: "service", value: "1" });
   const contents = box(
@@ -104,7 +118,7 @@ export async function visit(ctx: Context) {
       h("span", {}, `${cfg.upfrontPercent}% ${t("paid now", "langsung")}`),
       h("span", {}, `${100 - cfg.upfrontPercent}% ${t("held", "ditahan")}`),
     ),
-    box("tap-area", help, submit),
+    box("tap-area", help, submit, makeTestCard),
     progress,
     status,
   );
@@ -117,11 +131,13 @@ export async function visit(ctx: Context) {
   let current: Patient | undefined;
   function select(p?: Patient) {
     current = p;
-    if (p) selected.set(local, p.handle);
-    submit.disabled = !p || !ready;
+    if (p) selected = p.handle;
+    const own = Boolean(p && holdsTestCard(p.credentialId));
+    const elsewhere = Boolean(p?.testCard && !own);
+    submit.disabled = !p || elsewhere || !(ready || own);
     submit.replaceChildren(
       glyph("waves", 23),
-      local ? t("Simulate card tap", "Simulasikan tap") : t("Tap patient card", "Tempelkan kartu pasien"),
+      own ? t("Tap test card", "Tempelkan kartu uji") : t("Tap patient card", "Tempelkan kartu pasien"),
     );
     summary.replaceChildren(
       glyph(p?.caregiver ? "people" : "card", 22),
@@ -130,17 +146,25 @@ export async function visit(ctx: Context) {
     );
     help.textContent = !p
       ? ""
-      : local
-        ? t("Simulated card", "Kartu simulasi")
-        : p.caregiver
+      : own
+        ? t(
+            "This browser holds the test card and signs when you press the button. The contract checks it like any card.",
+            "Peramban ini menyimpan kartu uji dan menandatangani saat tombol ditekan. Kontrak memeriksanya seperti kartu biasa.",
+          )
+        : elsewhere
           ? t(
-              "Ask the caregiver to tap their registered card or touch their USB key.",
-              "Minta pendamping menempelkan kartu terdaftar atau menyentuh kunci USB.",
+              "This test card was made in another browser. Make your own to record a visit.",
+              "Kartu uji ini dibuat di peramban lain. Buat kartu uji sendiri untuk mencatat kunjungan.",
             )
-          : t(
-              "Ask the patient to tap their card on this phone or touch the USB key.",
-              "Minta pasien menempelkan kartu di ponsel ini atau menyentuh kunci USB.",
-            );
+          : p.caregiver
+            ? t(
+                "Ask the caregiver to tap their registered card or touch their USB key.",
+                "Minta pendamping menempelkan kartu terdaftar atau menyentuh kunci USB.",
+              )
+            : t(
+                "Ask the patient to tap their card on this phone or touch the USB key.",
+                "Minta pasien menempelkan kartu di ponsel ini atau menyentuh kunci USB.",
+              );
     status.replaceChildren();
     progress.hidden = true;
   }
@@ -151,7 +175,7 @@ export async function visit(ctx: Context) {
     choices.append(row);
     return { p, radio, row };
   });
-  const saved = rows.find((r) => r.p.handle === selected.get(local)) ?? rows[0]!;
+  const saved = rows.find((r) => r.p.handle === selected) ?? rows[0]!;
   saved.radio.checked = true;
   select(saved.p);
   if (saved.row.offsetTop > choices.clientHeight) choices.scrollTop = saved.row.offsetTop;
@@ -169,10 +193,16 @@ export async function visit(ctx: Context) {
     choices.hidden = !count;
   };
   form.onsubmit = (e) => e.preventDefault();
+  makeTestCard.onclick = () =>
+    void run(ctx, [makeTestCard, submit], status, enrollingTestCard(ctx), async () => {
+      const made = await enrollTestCard();
+      selected = made.handle;
+      ctx.refresh();
+    });
   submit.onclick = () => {
     const p = current;
     if (!p) return;
-    void run(ctx, [submit], status, t("Preparing the visit…", "Menyiapkan kunjungan…"), async () => {
+    void run(ctx, [submit, makeTestCard], status, t("Preparing the visit…", "Menyiapkan kunjungan…"), async () => {
       input.disabled = choices.disabled = service.disabled = true;
       const steps = [
         t("Visit request", "Permintaan kunjungan"),
@@ -188,36 +218,33 @@ export async function visit(ctx: Context) {
         );
       };
       let paying = false;
-      unseen.delete(local);
-      window.dispatchEvent(new Event(VISIT_ENDED));
+      setUnseen();
       try {
         setStep(0);
-        const challenge = await client.challenge(p.handle, Number(service.value));
+        const challenge = await api.challenge(p.handle, Number(service.value));
         if (ctx.signal.aborted) return;
         setStep(1);
         status.replaceChildren(
           loading(
             t,
-            local
-              ? t("Simulating tap…", "Menyimulasikan tap…")
-              : t(
-                  "Follow the browser prompt to tap the card or touch the USB key.",
-                  "Ikuti petunjuk peramban untuk menempelkan kartu atau menyentuh kunci USB.",
-                ),
+            t(
+              "Follow the browser prompt to tap the card or touch the USB key.",
+              "Ikuti petunjuk peramban untuk menempelkan kartu atau menyentuh kunci USB.",
+            ),
           ),
         );
-        const assertion = await readCard(ctx, challenge);
+        const assertion = await tap(challenge);
         if (ctx.signal.aborted) return;
         setStep(2);
         paying = true;
         status.replaceChildren(loading(t, t("Checking the tap and payment…", "Memeriksa tap dan pembayaran…")));
-        const paid = await client.submit({ nonce: challenge.nonce, ...assertion });
-        last.set(local, paid);
-        if (selected.get(local) === p.handle) selected.delete(local);
-        if (ctx.signal.aborted) endedElsewhere(local, { paid });
-        else location.hash = link("result");
+        const paid = await api.submit({ nonce: challenge.nonce, ...assertion });
+        last = paid;
+        if (selected === p.handle) selected = undefined;
+        if (ctx.signal.aborted) setUnseen({ paid });
+        else location.hash = "#/result";
       } catch (err) {
-        if (paying && ctx.signal.aborted) endedElsewhere(local, { error: err });
+        if (paying && ctx.signal.aborted) setUnseen({ error: err });
         throw err;
       } finally {
         input.disabled = choices.disabled = service.disabled = false;
@@ -227,25 +254,22 @@ export async function visit(ctx: Context) {
   };
 }
 
-export async function readCard(ctx: Context, challenge: Parameters<typeof signWithCard>[0]) {
-  if (!ctx.local) return signWithCard(challenge);
-  await new Promise((resolve) => window.setTimeout(resolve, 320));
-  return { authenticatorData: "", clientDataJSON: "", signatureDer: "" };
-}
+const enrollingTestCard = ({ t }: Context) =>
+  t("Registering a test card on testnet…", "Mendaftarkan kartu uji di testnet…");
 
 export function result(ctx: Context) {
-  const { local, host, t, link, cfg, client } = ctx;
-  const p = last.get(local);
+  const { host, t, cfg } = ctx;
+  const p = last;
   if (!p) {
-    location.replace(link("visit"));
+    location.replace("#/visit");
     return;
   }
-  unseen.delete(local);
+  setUnseen();
   const replay = action("text-link", glyph("replay", 17), t("Replay this signature", "Kirim ulang tanda tangan"));
   const out = statusBox();
   replay.onclick = () =>
     void run(ctx, [replay], out, t("Checking the duplicate…", "Memeriksa duplikat…"), async () => {
-      const r = await client.replay();
+      const r = await api.replay(p.nonce);
       if (!r.rejected) throw new Error("Unexpected replay result");
       replay.remove();
       out.replaceChildren(
@@ -285,7 +309,7 @@ export function result(ctx: Context) {
         glyph("verified", 38),
         h("p", {}, t("Visit recorded", "Kunjungan tercatat")),
         h("h1", {}, t("Paid ", "Dibayar "), p.upfrontDisplay),
-        h("p", {}, `${labelFor(t, p.patientLabel)} · Kader ${local ? "01" : short(p.kader)}`),
+        h("p", {}, `${labelFor(t, p.patientLabel)} · Kader ${short(p.kader)}`),
       ),
       box(
         "receipt-content",
@@ -308,20 +332,19 @@ export function result(ctx: Context) {
         ),
         box(
           "actions",
-          a(link("payouts"), "btn primary", t("Payouts and audits", "Pembayaran dan audit"), glyph("arrow", 17)),
-          a(link("visit"), "btn outline", t("New visit", "Kunjungan baru")),
+          a("#/payouts", "btn primary", t("Payouts and audits", "Pembayaran dan audit"), glyph("arrow", 17)),
+          a("#/visit", "btn outline", t("New visit", "Kunjungan baru")),
         ),
         box(
           "replay",
           replay,
           out,
-          !local &&
-            hint(
-              t(
-                "Replay submits the console’s most recent signed visit again on testnet.",
-                "Uji ulang mengirim kembali kunjungan terakhir yang ditandatangani di konsol ke testnet.",
-              ),
+          hint(
+            t(
+              "Replay submits this signed visit again on testnet.",
+              "Uji ulang mengirim kembali kunjungan yang sudah ditandatangani ini ke testnet.",
             ),
+          ),
         ),
       ),
     ),
@@ -329,18 +352,24 @@ export function result(ctx: Context) {
 }
 
 export async function enroll(ctx: Context) {
-  const { host, t, link, local, client, ready, cfg } = ctx;
+  const { host, t, ready, cfg } = ctx;
   const own = action("btn primary", glyph("card"), t("Enroll a new card", "Daftarkan kartu baru"));
   const caregiver = action(
     "btn outline",
     glyph("people"),
     t("Enroll with a caregiver's card", "Daftar dengan kartu pendamping"),
   );
+  const test = action("btn outline", glyph("plus"), t("Use a test card", "Gunakan kartu uji"));
+  const testCaregiver = action(
+    "text-link",
+    glyph("people", 17),
+    t("Use a test card as the caregiver’s", "Gunakan kartu uji sebagai kartu pendamping"),
+  );
   const out = statusBox();
   own.disabled = caregiver.disabled = !ready;
   const cards = box("stack");
   const refresh = async () => {
-    const patients = (await client.patients()).reverse();
+    const patients = (await api.patients()).reverse();
     const { field, input } = searchField(t);
     const list = h("ul", { class: "enrollment-list" });
     const showMore = action("text-link", t("Show more", "Tampilkan lagi"));
@@ -379,18 +408,18 @@ export async function enroll(ctx: Context) {
     cards.append(field, list, showMore);
     draw();
   };
-  function register(viaCaregiver: boolean) {
+  function register(viaCaregiver: boolean, testCard = false) {
     void run(
       ctx,
-      [own, caregiver],
+      [own, caregiver, test, testCaregiver],
       out,
-      local
-        ? t("Simulating enrollment…", "Menyimulasikan pendaftaran…")
+      testCard
+        ? enrollingTestCard(ctx)
         : t("Tap the new card or touch the USB key…", "Tempelkan kartu baru atau sentuh kunci USB…"),
       async () => {
-        const key = local ? { credentialId: "", publicKeySpki: "" } : await createCardCredential(cfg.rpId);
+        const key = testCard ? undefined : await createCardCredential(cfg.rpId);
         if (ctx.signal.aborted) return;
-        if (!local)
+        if (viaCaregiver || key)
           out.replaceChildren(
             loading(
               t,
@@ -399,9 +428,9 @@ export async function enroll(ctx: Context) {
                 : t("Registering on testnet…", "Mendaftarkan di testnet…"),
             ),
           );
-        const r = await client.enroll(key.credentialId, key.publicKeySpki, viaCaregiver);
+        const r = await (key ? api.enroll(key, { caregiver: viaCaregiver }) : enrollTestCard(viaCaregiver));
+        selected = r.handle;
         if (ctx.signal.aborted) return;
-        selected.set(local, r.handle);
         const account = (id: string) => external(`${cfg.explorer}/contract/${id}`, short(id));
         out.replaceChildren(
           success(
@@ -410,7 +439,7 @@ export async function enroll(ctx: Context) {
             r,
             r.caregiver && h("p", {}, t("Patient account ", "Akun pasien "), account(r.caregiver.account)),
             r.caregiver && h("p", {}, t("Caregiver account ", "Akun pendamping "), account(r.caregiver.cardAccount)),
-            a(link("visit"), "text-link", t("Start a visit", "Mulai kunjungan"), glyph("arrow", 16)),
+            a("#/visit", "text-link", t("Start a visit", "Mulai kunjungan"), glyph("arrow", 16)),
           ),
         );
         await refresh().catch(() =>
@@ -423,6 +452,8 @@ export async function enroll(ctx: Context) {
   }
   own.onclick = () => register(false);
   caregiver.onclick = () => register(true);
+  test.onclick = () => register(false, true);
+  testCaregiver.onclick = () => register(true, true);
   cards.append(loading(t));
   host.replaceChildren(
     title(t("Puskesmas · Enrollment desk", "Puskesmas · Meja pendaftaran"), t("Enroll a card", "Daftarkan kartu")),
@@ -442,6 +473,18 @@ export async function enroll(ctx: Context) {
           ),
           own,
           caregiver,
+          box(
+            "test-card",
+            h("h3", {}, t("No card or key?", "Tidak punya kartu atau kunci?")),
+            hint(
+              t(
+                "A test card is a key this browser makes and keeps. It signs like a FIDO2 card, and the testnet transactions are real.",
+                "Kartu uji adalah kunci yang dibuat dan disimpan peramban ini. Cara menandatanganinya seperti kartu FIDO2 dan transaksinya nyata di testnet.",
+              ),
+            ),
+            test,
+            testCaregiver,
+          ),
           out,
           hint(
             t(
