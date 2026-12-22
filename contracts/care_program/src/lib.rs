@@ -21,6 +21,9 @@
 //!   drawn and retry until it is not.
 //! - Outcome bonus: a registered clinician attests a treatment outcome, which
 //!   pays a one-time bonus to a kader who served the patient.
+//! - Revocation: the admin can revoke a lost card and remove departed staff.
+//! - Unspent funds: after the program's end date the donor can withdraw what is
+//!   not held for open payouts.
 #![no_std]
 
 #[cfg(test)]
@@ -128,6 +131,11 @@ pub struct Policy {
     pub max_visit_payout: i128,
     /// Most one outcome bonus can pay in token units.
     pub max_bonus_payout: i128,
+    /// Who may withdraw what is left once the program has ended.
+    pub donor: Address,
+    /// The program's end date (ledger seconds). Until then the donor cannot
+    /// withdraw anything.
+    pub ends_at: u64,
 }
 
 #[contracttype]
@@ -272,6 +280,8 @@ pub enum Error {
     InvalidOutcome = 26,
     /// The converted amount is above the policy's cap for one payment.
     PriceOutOfBounds = 27,
+    /// The donor can withdraw only after the program's end date.
+    ProgramNotEnded = 28,
 }
 
 #[contractevent]
@@ -363,6 +373,42 @@ pub struct PatientEnrolled {
     pub patient: BytesN<32>,
 }
 
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PatientRevoked {
+    #[topic]
+    pub patient: BytesN<32>,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct KaderRemoved {
+    #[topic]
+    pub kader: Address,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AuditorRemoved {
+    #[topic]
+    pub auditor: Address,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClinicianRemoved {
+    #[topic]
+    pub clinician: Address,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnspentWithdrawn {
+    #[topic]
+    pub donor: Address,
+    pub amount: i128,
+}
+
 #[contract]
 pub struct CareProgram;
 
@@ -387,6 +433,7 @@ impl CareProgram {
             || policy.max_price_age == 0
             || policy.max_visit_payout <= 0
             || policy.max_bonus_payout < 0
+            || policy.ends_at <= env.ledger().timestamp()
         {
             panic_with_error!(&env, Error::InvalidPolicy);
         }
@@ -424,6 +471,43 @@ impl CareProgram {
         load_config(&env).admin.require_auth();
         set_flag(&env, DataKey::Clinician(clinician.clone()));
         ClinicianRegistered { clinician }.publish(&env);
+    }
+
+    /// Admin only. The kader can no longer be named in a visit or earn a
+    /// bonus. Shares already held for past visits still settle.
+    pub fn remove_kader(env: Env, kader: Address) -> Result<(), Error> {
+        load_config(&env).admin.require_auth();
+        remove_flag(
+            &env,
+            DataKey::Kader(kader.clone()),
+            Error::KaderNotRegistered,
+        )?;
+        KaderRemoved { kader }.publish(&env);
+        Ok(())
+    }
+
+    /// Admin only. The auditor can no longer pass or fail audits.
+    pub fn remove_auditor(env: Env, auditor: Address) -> Result<(), Error> {
+        load_config(&env).admin.require_auth();
+        remove_flag(
+            &env,
+            DataKey::Auditor(auditor.clone()),
+            Error::AuditorNotRegistered,
+        )?;
+        AuditorRemoved { auditor }.publish(&env);
+        Ok(())
+    }
+
+    /// Admin only. The clinician can no longer attest outcomes.
+    pub fn remove_clinician(env: Env, clinician: Address) -> Result<(), Error> {
+        load_config(&env).admin.require_auth();
+        remove_flag(
+            &env,
+            DataKey::Clinician(clinician.clone()),
+            Error::ClinicianNotRegistered,
+        )?;
+        ClinicianRemoved { clinician }.publish(&env);
+        Ok(())
     }
 
     /// Admin only. Binds a patient handle to one card's P-256 public key.
@@ -466,6 +550,23 @@ impl CareProgram {
         bump_persistent(&env, &key);
         bump_instance(&env);
         PatientEnrolled { patient }.publish(&env);
+        Ok(())
+    }
+
+    /// Admin only. Revokes a lost card, or a patient account: it can no longer
+    /// sign visits or audits. The handle can then be enrolled again with a
+    /// replacement. Its daily limit, visit counts and bonus stay with the
+    /// handle, so a replacement does not reset them.
+    pub fn revoke_patient(env: Env, patient: BytesN<32>) -> Result<(), Error> {
+        load_config(&env).admin.require_auth();
+        if !is_enrolled(&env, &patient) {
+            return Err(Error::PatientNotEnrolled);
+        }
+        let persistent = env.storage().persistent();
+        persistent.remove(&DataKey::Patient(patient.clone()));
+        persistent.remove(&DataKey::PatientAccount(patient.clone()));
+        bump_instance(&env);
+        PatientRevoked { patient }.publish(&env);
         Ok(())
     }
 
@@ -746,7 +847,7 @@ impl CareProgram {
             return Err(Error::InvalidOutcome);
         }
         let persistent = env.storage().persistent();
-        if !persistent.has(&DataKey::Patient(patient.clone())) {
+        if !is_enrolled(&env, &patient) {
             return Err(Error::PatientNotEnrolled);
         }
         if !has_flag(&env, &DataKey::Kader(kader.clone())) {
@@ -787,6 +888,28 @@ impl CareProgram {
             amount,
         }
         .publish(&env);
+        Ok(amount)
+    }
+
+    // ------------------------------------------------------- unspent funds
+
+    /// Donor only, after the program's end date. Sends the donor everything
+    /// not held for open payouts. Shares still held can settle as usual, and
+    /// any that return to the program can be withdrawn by calling this again.
+    pub fn withdraw_unspent(env: Env) -> Result<i128, Error> {
+        let config = load_config(&env);
+        bump_instance(&env);
+        let donor = config.policy.donor.clone();
+        donor.require_auth();
+        if env.ledger().timestamp() < config.policy.ends_at {
+            return Err(Error::ProgramNotEnded);
+        }
+        let amount = available(&env, &config);
+        if amount <= 0 {
+            return Err(Error::InsufficientFunds);
+        }
+        pay(&env, &config, &donor, amount)?;
+        UnspentWithdrawn { donor, amount }.publish(&env);
         Ok(amount)
     }
 
@@ -913,10 +1036,14 @@ fn set_reserved(env: &Env, value: i128) {
     env.storage().instance().set(&DataKey::Reserved, &value);
 }
 
-/// The program balance not held for open payouts must cover `amount`.
+/// The program balance not held for open payouts.
+fn available(env: &Env, config: &Config) -> i128 {
+    TokenClient::new(env, &config.token).balance(&env.current_contract_address()) - reserved(env)
+}
+
+/// Unreserved funds must cover `amount`.
 fn ensure_available(env: &Env, config: &Config, amount: i128) -> Result<(), Error> {
-    let balance = TokenClient::new(env, &config.token).balance(&env.current_contract_address());
-    if balance - reserved(env) < amount {
+    if available(env, config) < amount {
         return Err(Error::InsufficientFunds);
     }
     Ok(())
@@ -1135,6 +1262,16 @@ fn set_flag(env: &Env, key: DataKey) {
     env.storage().persistent().set(&key, &true);
     bump_persistent(env, &key);
     bump_instance(env);
+}
+
+/// Removes a registration, or fails with `missing` if there is none.
+fn remove_flag(env: &Env, key: DataKey, missing: Error) -> Result<(), Error> {
+    if !has_flag(env, &key) {
+        return Err(missing);
+    }
+    env.storage().persistent().remove(&key);
+    bump_instance(env);
+    Ok(())
 }
 
 fn bump_instance(env: &Env) {

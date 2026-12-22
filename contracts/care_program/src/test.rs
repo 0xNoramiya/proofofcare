@@ -32,6 +32,7 @@ const WINDOW: u64 = 3_600;
 const MAX_PRICE_AGE: u64 = 30 * DAY_IN_SECONDS;
 const MAX_VISIT_PAYOUT: i128 = 2 * TARIFF;
 const MAX_BONUS_PAYOUT: i128 = 2 * BONUS;
+const ENDS_AT: u64 = NOW + 365 * DAY_IN_SECONDS;
 const SERVICE_TB: u32 = 1;
 const ORIGIN_KEYS: &str = r#","origin":"http://localhost:8787","crossOrigin":false"#;
 
@@ -99,6 +100,8 @@ fn policy(env: &Env, upfront_bps: u32, audit_rate_bps: u32) -> Policy {
         min_visits_for_bonus: 2,
         max_visit_payout: MAX_VISIT_PAYOUT,
         max_bonus_payout: MAX_BONUS_PAYOUT,
+        donor: Address::generate(env),
+        ends_at: ENDS_AT,
     }
 }
 
@@ -111,6 +114,7 @@ struct Setup<'a> {
     oracle: MockOracleClient<'a>,
     admin: Address,
     operator: Address,
+    donor: Address,
     auditor: Address,
     clinician: Address,
     kader: Address,
@@ -138,6 +142,7 @@ fn setup_inner<'a>(env: &'a Env, funding: i128, policy: Policy, wasm: Option<&[u
     let oracle = MockOracleClient::new(env, &oracle_id);
     oracle.set_price(&IDR_PRICE, &NOW);
     let rp_id_hash = BytesN::from_array(env, &sha256(RP_ID.as_bytes()));
+    let donor = policy.donor.clone();
     let args = (
         admin.clone(),
         operator.clone(),
@@ -185,6 +190,7 @@ fn setup_inner<'a>(env: &'a Env, funding: i128, policy: Policy, wasm: Option<&[u
         oracle,
         admin,
         operator,
+        donor,
         auditor,
         clinician,
         kader,
@@ -1701,6 +1707,18 @@ fn constructor_rejects_shares_above_one_hundred_percent() {
 }
 
 #[test]
+#[should_panic(expected = "Error(Contract, #23)")]
+fn constructor_rejects_an_end_date_that_has_passed() {
+    let env = Env::default();
+    env.ledger().set_timestamp(NOW);
+    let p = Policy {
+        ends_at: NOW,
+        ..policy(&env, BPS, 0)
+    };
+    deploy_with_policy(&env, p);
+}
+
+#[test]
 fn views_report_configuration_and_state() {
     let env = Env::default();
     let s = setup(&env, FUNDING);
@@ -1709,7 +1727,13 @@ fn views_report_configuration_and_state() {
     assert_eq!(config.operator, s.operator);
     assert_eq!(config.token, s.token.address);
     assert_eq!(config.oracle, s.oracle.address);
-    assert_eq!(config.policy, policy(&env, BPS, 0));
+    assert_eq!(
+        config.policy,
+        Policy {
+            donor: s.donor.clone(),
+            ..policy(&env, BPS, 0)
+        }
+    );
     assert_eq!(config.rp_id_hash.to_array(), sha256(RP_ID.as_bytes()));
     assert_eq!(s.client.today(), NOW / DAY_IN_SECONDS);
     assert!(s.client.is_kader(&s.kader));
@@ -1965,4 +1989,295 @@ fn an_audit_for_an_account_patient_needs_the_accounts_authorization() {
         s.client.get_payout(&visit.nonce).unwrap().status,
         PayoutStatus::Released
     );
+}
+
+/// Pays a visit through `record_visit_for`, authorized by the patient's account.
+fn pay_for_account(s: &Setup, patient: &BytesN<32>, account: &Address, nonce: u8) -> PaidVisit {
+    let visit = visit_of(s, patient, &s.kader, nonce);
+    account_authorizes(
+        s,
+        account,
+        "record_visit_for",
+        (visit.clone(),).into_val(s.env),
+    );
+    let paid = s.client.record_visit_for(&visit);
+    s.env.set_auths(&[]);
+    paid
+}
+
+#[test]
+fn a_patient_enrolled_through_a_caregiver_earns_the_outcome_bonus_once() {
+    let env = Env::default();
+    let s = setup(&env, FUNDING);
+    let (patient, account) = enroll_account(&s, 54);
+    pay_for_account(&s, &patient, &account, 1);
+    env.mock_all_auths();
+    // One visit is below the minimum of two, as for a card.
+    assert_eq!(
+        s.client
+            .try_attest_outcome(&s.clinician, &patient, &s.kader, &OUTCOME_CURED),
+        Err(Ok(Error::NotEligible))
+    );
+    next_day(&s);
+    pay_for_account(&s, &patient, &account, 2);
+    let before = s.token.balance(&s.kader);
+
+    env.mock_all_auths();
+    assert_eq!(
+        s.client
+            .attest_outcome(&s.clinician, &patient, &s.kader, &OUTCOME_CURED),
+        BONUS
+    );
+    assert_eq!(s.token.balance(&s.kader) - before, BONUS);
+    assert_eq!(s.client.outcome(&patient), Some(OUTCOME_CURED));
+    assert_eq!(
+        s.client
+            .try_attest_outcome(&s.clinician, &patient, &s.kader, &OUTCOME_CURED),
+        Err(Ok(Error::BonusAlreadyPaid))
+    );
+}
+
+// ------------------------------------------------- revocation and unspent funds
+
+#[test]
+fn a_revoked_card_cannot_sign_and_its_replacement_keeps_the_handles_limits() {
+    let env = Env::default();
+    let s = setup_with(&env, FUNDING, policy(&env, 7_000, BPS));
+    let (audited, _) = pay_one(&s, &s.patient, &s.card, 1);
+    let audit_tap = sign_audit(&s, &audited.nonce, &s.auditor, &Params::default());
+
+    env.mock_all_auths();
+    s.client.revoke_patient(&s.patient);
+    assert_eq!(env.auths()[0].0, s.admin);
+    assert_eq!(s.client.get_patient(&s.patient), None);
+    assert_eq!(
+        s.client.try_revoke_patient(&s.patient),
+        Err(Ok(Error::PatientNotEnrolled))
+    );
+    env.set_auths(&[]);
+
+    // The lost card signs neither visits nor audits, and earns no bonus.
+    next_day(&s);
+    let visit = visit_for(&s, &s.kader, 2);
+    let old_card = sign(&s, &visit, &Params::default());
+    assert_eq!(
+        submit(&s, &visit, &old_card),
+        contract_err(Error::PatientNotEnrolled)
+    );
+    assert_eq!(
+        attest(&s, &s.clinician, &s.kader, OUTCOME_CURED),
+        Err(Error::PatientNotEnrolled)
+    );
+    env.ledger().set_timestamp(NOW + 1);
+    assert_eq!(
+        pass(&s, &audited.nonce, &s.auditor, &audit_tap),
+        Err(Error::PatientNotEnrolled)
+    );
+
+    // The desk enrolls a replacement under the same handle.
+    let replacement = card(77);
+    env.mock_all_auths();
+    s.client.enroll(
+        &s.patient,
+        &pubkey_of(&env, &replacement),
+        &Bytes::from_slice(&env, b"credential-2"),
+    );
+    env.set_auths(&[]);
+    // It does not buy a second visit on a day already paid.
+    let again = visit_for(&s, &s.kader, 3);
+    let tap = sign_with(&s, &replacement, &again, &Params::default());
+    assert_eq!(submit(&s, &again, &tap), contract_err(Error::DailyLimit));
+
+    env.ledger().set_timestamp(NOW + DAY_IN_SECONDS);
+    assert!(submit(&s, &visit, &old_card).is_err());
+    let tap = sign_with(&s, &replacement, &visit, &Params::default());
+    assert!(submit(&s, &visit, &tap).is_ok());
+    // The visits made with the lost card still count for this patient.
+    assert_eq!(s.client.visits(&s.patient, &s.kader), 2);
+}
+
+#[test]
+fn a_revoked_patient_account_cannot_authorize_visits() {
+    let env = Env::default();
+    let s = setup(&env, FUNDING);
+    let (patient, account) = enroll_account(&s, 55);
+    env.mock_all_auths();
+    s.client.revoke_patient(&patient);
+    assert_eq!(s.client.patient_account(&patient), None);
+    let visit = visit_of(&s, &patient, &s.kader, 1);
+    account_authorizes(
+        &s,
+        &account,
+        "record_visit_for",
+        (visit.clone(),).into_val(&env),
+    );
+    assert_eq!(
+        s.client.try_record_visit_for(&visit),
+        Err(Ok(Error::PatientNotEnrolled))
+    );
+    // The handle can move to a card.
+    env.mock_all_auths();
+    s.client.enroll(
+        &patient,
+        &pubkey_of(&env, &card(55)),
+        &Bytes::from_slice(&env, b"c"),
+    );
+    assert!(s.client.get_patient(&patient).is_some());
+}
+
+#[test]
+fn removed_staff_lose_their_role_and_held_shares_still_settle() {
+    let env = Env::default();
+    let s = setup_with(&env, FUNDING, policy(&env, 7_000, 0));
+    let (visit, paid) = pay_one(&s, &s.patient, &s.card, 1);
+
+    env.mock_all_auths();
+    s.client.remove_kader(&s.kader);
+    assert_eq!(env.auths()[0].0, s.admin);
+    s.client.remove_auditor(&s.auditor);
+    s.client.remove_clinician(&s.clinician);
+    assert!(!s.client.is_kader(&s.kader));
+    assert_eq!(
+        s.client.try_remove_kader(&s.kader),
+        Err(Ok(Error::KaderNotRegistered))
+    );
+    assert_eq!(
+        s.client.try_remove_auditor(&s.auditor),
+        Err(Ok(Error::AuditorNotRegistered))
+    );
+    assert_eq!(
+        s.client.try_remove_clinician(&s.clinician),
+        Err(Ok(Error::ClinicianNotRegistered))
+    );
+    assert_eq!(
+        s.client.try_fail_audit(&visit.nonce, &s.auditor),
+        Err(Ok(Error::AuditorNotRegistered))
+    );
+    env.set_auths(&[]);
+    assert_eq!(
+        attest(&s, &s.clinician, &s.kader, OUTCOME_CURED),
+        Err(Error::ClinicianNotRegistered)
+    );
+
+    // Work already done is still paid; new visits are not.
+    env.ledger().set_timestamp(NOW + WINDOW + 1);
+    assert_eq!(s.client.settle(&visit.nonce), PayoutStatus::Released);
+    assert_eq!(s.token.balance(&s.kader), paid.total);
+    next_day(&s);
+    let next = visit_for(&s, &s.kader, 2);
+    let tap = sign(&s, &next, &Params::default());
+    assert_eq!(
+        submit(&s, &next, &tap),
+        contract_err(Error::KaderNotRegistered)
+    );
+
+    // Registering again restores the role.
+    env.mock_all_auths();
+    s.client.register_kader(&s.kader);
+    env.set_auths(&[]);
+    assert!(submit(&s, &next, &tap).is_ok());
+}
+
+#[test]
+fn only_the_admin_revokes_and_removes() {
+    let env = Env::default();
+    let s = setup(&env, FUNDING);
+    let attacker = Address::generate(&env);
+    for (fn_name, arg) in [
+        ("remove_kader", s.kader.to_val()),
+        ("remove_auditor", s.auditor.to_val()),
+        ("remove_clinician", s.clinician.to_val()),
+        ("revoke_patient", s.patient.to_val()),
+    ] {
+        let invoke = MockAuthInvoke {
+            contract: &s.contract,
+            fn_name,
+            args: soroban_sdk::vec![&env, arg],
+            sub_invokes: &[],
+        };
+        let auths = [MockAuth {
+            address: &attacker,
+            invoke: &invoke,
+        }];
+        let client = s.client.mock_auths(&auths);
+        let failed = match fn_name {
+            "remove_kader" => client.try_remove_kader(&s.kader).is_err(),
+            "remove_auditor" => client.try_remove_auditor(&s.auditor).is_err(),
+            "remove_clinician" => client.try_remove_clinician(&s.clinician).is_err(),
+            _ => client.try_revoke_patient(&s.patient).is_err(),
+        };
+        assert!(failed, "{fn_name}");
+    }
+    assert!(s.client.is_kader(&s.kader));
+    assert!(s.client.is_auditor(&s.auditor));
+    assert!(s.client.is_clinician(&s.clinician));
+    assert!(s.client.get_patient(&s.patient).is_some());
+}
+
+#[test]
+fn only_the_donor_withdraws_unspent_funds_and_only_after_the_end_date() {
+    let env = Env::default();
+    let s = setup_with(&env, FUNDING, policy(&env, 7_000, 0));
+    env.mock_all_auths();
+    assert_eq!(
+        s.client.try_withdraw_unspent(),
+        Err(Ok(Error::ProgramNotEnded))
+    );
+    env.ledger().set_timestamp(ENDS_AT - 1);
+    assert_eq!(
+        s.client.try_withdraw_unspent(),
+        Err(Ok(Error::ProgramNotEnded))
+    );
+
+    // A visit made just before the end holds a share for the kader.
+    s.oracle.set_price(&IDR_PRICE, &(ENDS_AT - 1));
+    s.client.post_beacon(&BytesN::from_array(&env, &[9; 32]));
+    env.set_auths(&[]);
+    let (visit, paid) = pay_one(&s, &s.patient, &s.card, 1);
+
+    env.ledger().set_timestamp(ENDS_AT);
+    // Nobody else can start the withdrawal, not even the admin.
+    env.mock_auths(&[MockAuth {
+        address: &s.admin,
+        invoke: &MockAuthInvoke {
+            contract: &s.contract,
+            fn_name: "withdraw_unspent",
+            args: ().into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(s.client.try_withdraw_unspent().is_err());
+
+    env.mock_all_auths();
+    let returned = s.client.withdraw_unspent();
+    assert_eq!(env.auths()[0].0, s.donor);
+    assert_eq!(returned, FUNDING - paid.total);
+    assert_eq!(s.token.balance(&s.donor), returned);
+    // What is left is exactly the held share, and the donor cannot take it.
+    assert_eq!(s.token.balance(&s.contract), paid.held);
+    assert_eq!(
+        s.client.try_withdraw_unspent(),
+        Err(Ok(Error::InsufficientFunds))
+    );
+    env.set_auths(&[]);
+    env.ledger().set_timestamp(ENDS_AT + WINDOW);
+    assert_eq!(s.client.settle(&visit.nonce), PayoutStatus::Released);
+    assert_eq!(s.token.balance(&s.kader), paid.total);
+    assert_eq!(s.token.balance(&s.contract), 0);
+}
+
+#[test]
+fn a_held_share_that_fails_its_audit_after_the_end_goes_back_to_the_donor() {
+    let env = Env::default();
+    let s = setup_with(&env, TARIFF, policy(&env, 7_000, BPS));
+    let (visit, paid) = pay_one(&s, &s.patient, &s.card, 1);
+    env.ledger().set_timestamp(ENDS_AT);
+    env.mock_all_auths();
+    assert_eq!(
+        s.client.try_withdraw_unspent(),
+        Err(Ok(Error::InsufficientFunds))
+    );
+    assert_eq!(s.client.settle(&visit.nonce), PayoutStatus::Failed);
+    assert_eq!(s.client.withdraw_unspent(), paid.held);
+    assert_eq!(s.token.balance(&s.donor), paid.held);
 }
