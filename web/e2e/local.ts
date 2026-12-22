@@ -192,7 +192,21 @@ async function test(browser: Browser, origin: string, size: string, width: numbe
     await nav("Enroll").click();
     await heading("Enroll a card");
     await snap("enroll", true);
+    // The message shows while the card is registered, also where it starts below the screen.
+    let register = () => {};
+    await page.route("**/api/enroll", async (route) => {
+      await new Promise<void>((resolve) => (register = resolve));
+      await route.fallback();
+    }, { times: 1 });
+    await page.evaluate(() => window.scrollTo(0, 0));
     await button("Enroll a new card").click();
+    const registering = page.getByText("Registering on testnet…");
+    await registering.waitFor();
+    const nav0 = (await page.locator(".desk-nav").boundingBox())!;
+    const line = (await registering.boundingBox())!;
+    const bottom = nav0.y > height / 2 ? nav0.y : height;
+    assert(line.y >= 0 && line.y + line.height <= bottom, `${size}: the progress message is off the screen`);
+    register();
     await page.getByText("Enrolled as Patient K").waitFor();
     await button("Use a test card as the caregiver’s").click();
     await page.getByText("Enrolled as Patient L").waitFor();

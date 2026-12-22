@@ -190,6 +190,9 @@ export async function run(
     b.dataset.busy = "true";
   }
   out.replaceChildren(loading(ctx.t, message));
+  // On a phone the message can be below the screen, and a transaction takes seconds.
+  out.tabIndex = -1;
+  out.scrollIntoView({ block: "nearest" });
   try {
     if (!navigator.onLine) throw new TypeError();
     await task();
@@ -201,7 +204,6 @@ export async function run(
       delete b.dataset.busy;
     }
     if (out.isConnected && out.textContent) {
-      out.tabIndex = -1;
       out.focus({ preventScroll: true });
       out.scrollIntoView({ block: "nearest" });
     }
