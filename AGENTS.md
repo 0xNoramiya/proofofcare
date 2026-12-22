@@ -72,7 +72,7 @@ A passing run ends in `DEMO PASSED`. Expect 39 summary rows with the optional re
 | Wrong Rust version or missing Wasm target | Run `rustup toolchain install` in the repository |
 | Missing setup or `EnrollmentDeskRefused` | Run `make setup`, restart `make dev` and enroll again |
 | Friendbot errors or HTTP 5xx | The scripts retry. If one still fails, run `make check`, then repeat the command |
-| `Total fee ... exceeds the maximum uint32 value` | Testnet storage rent is far above normal. Wait and retry. A failed setup keeps the old keys |
+| `txInsufficientBalance`, or fees of tens of XLM | Testnet storage rent is far above normal. Wait and retry, or add test XLM to the paying account. A failed setup keeps the old keys |
 | `StalePrice` or a rate fetch failure | Check access to `api.frankfurter.dev`, or set `USD_IDR_RATE` |
 | `BadBeacon` or `DailyLimit` | The UTC day changed, or the patient was already paid today. Start a new visit, or enroll another patient |
 | `NotSettleable` after the countdown | Ledger time can lag. Wait a few seconds and retry |

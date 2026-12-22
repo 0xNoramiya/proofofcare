@@ -59,14 +59,16 @@ import {
   signAndSubmit,
   submit,
   tokenClient,
+  unwrapped,
   visitDrawnForAudit,
   type CareProgram,
   type DecodedError,
   type PaidVisit,
   type PayoutStatusName,
+  type SignedTransaction,
   type Visit,
 } from "./stellar.ts";
-import { contract, rpc, type Transaction } from "@stellar/stellar-sdk";
+import { FeeBumpTransaction, contract, rpc, type Transaction } from "@stellar/stellar-sdk";
 import {
   base64urlDecode,
   base64urlEncode,
@@ -109,7 +111,8 @@ const stellarRpc = rpcServer();
 // relayer account submits (visits, audits through a caregiver, settlements):
 // the relayer account signs and the OZ Relayer wraps each one in a fee bump.
 const feeSponsor = ozRelayerFromFile();
-const send = feeSponsor ? (tx: Transaction) => submitSponsored(stellarRpc, feeSponsor, tx) : (tx: Transaction) => submit(stellarRpc, tx);
+const send = (tx: SignedTransaction) =>
+  feeSponsor && !(tx instanceof FeeBumpTransaction) ? submitSponsored(stellarRpc, feeSponsor, tx) : submit(stellarRpc, tx);
 if (feeSponsor) {
   console.log(`fees paid by the OpenZeppelin Relayer at ${feeSponsor.url} (account ${feeSponsor.account})`);
   const up = await fetch(`${feeSponsor.url}/api/v1/health`).then((r) => r.ok).catch(() => false);
@@ -690,7 +693,7 @@ app.post("/api/visit/submit", async (c) => {
     ({ hash, events } = out);
     paid = (spec.funcResToNative("record_visit_for", out.returnValue) as contract.Result<PaidVisit>).unwrap();
     pendingDelegated.delete(`visit:${nonce}`);
-    replayable.set(nonce, { kind: "delegated", tx });
+    replayable.set(nonce, { kind: "delegated", tx: unwrapped(tx) });
   } else {
     const args: RecordVisitArgs = { visit: pending.value, ...assertionArgs(body) };
     const tx = await relayProgram.record_visit(args);

@@ -14,16 +14,17 @@ import {
   hash,
   rpc,
   xdr,
-  type Transaction,
 } from "@stellar/stellar-sdk";
 import {
   TESTNET,
   TxError,
   contractIdFromReturn,
   decodeError,
+  signToPay,
   simulationErrorText,
   submit,
   submitOperation,
+  type SignedTransaction,
   type TxOutcome,
 } from "./stellar.ts";
 import { randomBytes } from "node:crypto";
@@ -109,7 +110,7 @@ export interface PendingDelegatedCall {
   /** The 32-byte payload the caregiver's card signs as its WebAuthn challenge. */
   payload: Uint8Array;
   /** Completes the authorization with the card's assertion and returns the relayer-signed transaction. */
-  finish(tap: CardSignature): Promise<Transaction>;
+  finish(tap: CardSignature): Promise<SignedTransaction>;
 }
 
 export function simulationFailure(sim: rpc.Api.SimulateTransactionResponse): TxError | undefined {
@@ -160,7 +161,7 @@ export async function beginDelegated(server: rpc.Server, relayer: Keypair, call:
   const wrapped = buildWithDelegatesEntry({ entry: own, validUntilLedgerSeq: validUntil, delegates: [{ address: call.caregiver }] });
   const payload = hash(buildAuthorizationEntryPreimage(wrapped, validUntil, TESTNET.networkPassphrase).toXdr());
 
-  const finish = async (tap: CardSignature): Promise<Transaction> => {
+  const finish = async (tap: CardSignature): Promise<SignedTransaction> => {
     const signed: xdr.SorobanAuthorizationEntry[] = [];
     for (const entry of entries) {
       if (entry === own) {
@@ -187,9 +188,7 @@ export async function beginDelegated(server: rpc.Server, relayer: Keypair, call:
     const enforced = await server.simulateTransaction(raw);
     const refused = simulationFailure(enforced);
     if (refused) throw refused;
-    const tx = rpc.assembleTransaction(raw, enforced).build();
-    tx.sign(relayer);
-    return tx;
+    return signToPay(server, rpc.assembleTransaction(raw, enforced).build(), relayer);
   };
   return { payload: Uint8Array.from(payload), finish };
 }
@@ -199,7 +198,7 @@ export async function prepareDelegated(
   server: rpc.Server,
   relayer: Keypair,
   call: DelegatedCall & { tap: (payload: Uint8Array) => Promise<CardSignature> },
-): Promise<{ tx: Transaction; payload: Uint8Array }> {
+): Promise<{ tx: SignedTransaction; payload: Uint8Array }> {
   const pending = await beginDelegated(server, relayer, call);
   return { tx: await pending.finish(await call.tap(pending.payload)), payload: pending.payload };
 }

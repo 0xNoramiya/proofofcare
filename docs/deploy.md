@@ -64,7 +64,7 @@ When the host in `ORIGIN` differs from both `localhost` and `127.0.0.1`, the [se
 
 The budget counts enrollment, visit submission and replay, audit pass and fail, settlement and outcome requests, excluding HTTP 400 responses. A caregiver enrollment can send multiple transactions. The budget is an approximate control on requests. The counters reset on restart. Fly provides the visitor address through `fly-client-ip`. These limits cannot prevent abuse from multiple addresses.
 
-The hosted console pays fees directly through its testnet accounts. The optional local OpenZeppelin Relayer is outside the image.
+The hosted console pays fees directly through its testnet accounts. A call that costs more than about 429 XLM is paid through a fee bump from the same account. The optional local OpenZeppelin Relayer is outside the image.
 
 ## Upkeep
 

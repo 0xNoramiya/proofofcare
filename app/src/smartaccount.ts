@@ -27,7 +27,6 @@ import {
   rpc,
   scValToNative,
   xdr,
-  type Transaction,
 } from "@stellar/stellar-sdk";
 import {
   Ed25519Signer,
@@ -38,7 +37,7 @@ import {
   type AuthDigestScheme,
 } from "smart-account-kit";
 import { credentialAddress, simulationFailure } from "./delegation.ts";
-import { TESTNET, contractIdFromReturn, submitOperation } from "./stellar.ts";
+import { TESTNET, contractIdFromReturn, signToPay, submitOperation, type SignedTransaction } from "./stellar.ts";
 
 /** Smart Account Kit's canonical testnet deployment of stellar-accounts 0.8.0. */
 export const SMART_ACCOUNT = {
@@ -116,7 +115,7 @@ export async function callAsAccount(
   account: string,
   signers: Ed25519Signer[],
   contextRuleIds: number[],
-): Promise<Transaction> {
+): Promise<SignedTransaction> {
   const sequence = (await server.getAccount(source.publicKey())).sequenceNumber();
   const build = (auth?: xdr.SorobanAuthorizationEntry[]) =>
     new TransactionBuilder(new Account(source.publicKey(), sequence), {
@@ -174,9 +173,7 @@ export async function callAsAccount(
   const enforced = await server.simulateTransaction(raw);
   const refused = simulationFailure(enforced);
   if (refused) throw refused;
-  const tx = rpc.assembleTransaction(raw, enforced).build();
-  tx.sign(source);
-  return tx;
+  return signToPay(server, rpc.assembleTransaction(raw, enforced).build(), source);
 }
 
 /** Install parameters of the function_allowlist policy. */
@@ -218,7 +215,7 @@ export async function addAllowlistRule(
   account: string,
   holders: Ed25519Signer[],
   rule: { contract: string; name: string; validUntil: number; signers: Ed25519Signer[]; policy: string; functions: readonly string[] },
-  send: (tx: Transaction) => Promise<{ hash: string; returnValue?: xdr.ScVal }>,
+  send: (tx: SignedTransaction) => Promise<{ hash: string; returnValue?: xdr.ScVal }>,
 ) {
   const args = await contextRuleArgs(server, {
     contract: rule.contract,

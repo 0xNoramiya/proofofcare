@@ -2,13 +2,15 @@
 import {
   Address,
   BASE_FEE,
+  FeeBumpTransaction,
   Keypair,
+  SorobanDataBuilder,
+  Transaction,
   TransactionBuilder,
   contract,
   rpc,
   scValToNative,
   xdr,
-  type Transaction,
 } from "@stellar/stellar-sdk";
 
 export const TESTNET = {
@@ -43,10 +45,28 @@ export async function retryWhenBusy<T>(ask: () => Promise<T>, waits: readonly nu
   }
 }
 
+/**
+ * The most a transaction can offer for resources in its own fee field, a
+ * uint32 of stroops: about 429.5 XLM. Storage rent can exceed it.
+ */
+const MAX_RESOURCE_FEE = 2n ** 32n - 1n - BigInt(BASE_FEE);
+
+/**
+ * Caps the resource fee a simulation puts in the transaction, because the SDK
+ * refuses to build one above the limit. `minResourceFee` keeps the full price
+ * for `signToPay`.
+ */
+export function capResourceFee(sim: rpc.Api.SimulateTransactionResponse): rpc.Api.SimulateTransactionResponse {
+  if (rpc.Api.isSimulationSuccess(sim) && BigInt(sim.minResourceFee) > MAX_RESOURCE_FEE) {
+    sim.transactionData.setResourceFee(MAX_RESOURCE_FEE.toString());
+  }
+  return sim;
+}
+
 export function rpcServer(): rpc.Server {
   const server = new rpc.Server(TESTNET.rpcUrl);
   const simulate = server.simulateTransaction.bind(server);
-  server.simulateTransaction = (...args) => retryWhenBusy(() => simulate(...args));
+  server.simulateTransaction = async (...args) => capResourceFee(await retryWhenBusy(() => simulate(...args)));
   return server;
 }
 
@@ -153,8 +173,64 @@ export interface TxOutcome {
   events: xdr.ContractEvent[];
 }
 
+/** A signed transaction, wrapped in a fee bump when its price did not fit its own fee field. */
+export type SignedTransaction = Transaction | FeeBumpTransaction;
+
+/** The transaction itself, without the fee bump that may wrap it. */
+export const unwrapped = (tx: SignedTransaction): Transaction =>
+  tx instanceof FeeBumpTransaction ? tx.innerTransaction : tx;
+
+function resourceFeeOf(tx: Transaction): bigint {
+  const envelope = tx.toEnvelope();
+  if (envelope.type !== "envelopeTypeTx" || envelope.v1.tx.ext.type !== "sorobanData") return 0n;
+  return envelope.v1.tx.ext.sorobanData.resourceFee;
+}
+
+/**
+ * Signs a prepared transaction for its source account. When the price was
+ * capped (`capResourceFee`), the transaction gets the full price from a new
+ * simulation, and a fee bump from the same account pays it: a fee bump's own
+ * fee field has no such limit.
+ */
+export async function signToPay(
+  server: Pick<rpc.Server, "simulateTransaction">,
+  tx: Transaction,
+  source: Keypair,
+  others: Keypair[] = [],
+): Promise<SignedTransaction> {
+  if (resourceFeeOf(tx) < MAX_RESOURCE_FEE) {
+    tx.sign(source, ...others);
+    return tx;
+  }
+  const sim = await server.simulateTransaction(tx);
+  if (!rpc.Api.isSimulationSuccess(sim)) {
+    const detail = rpc.Api.isSimulationError(sim) ? simulationErrorText(sim) : "no result";
+    throw new TxError(`simulation failed: ${detail}`, undefined, decodeError(detail));
+  }
+  const envelope = tx.toEnvelope();
+  if (envelope.type !== "envelopeTypeTx") throw new Error("expected a version 1 transaction");
+  const { sourceAccount, seqNum, cond, memo, operations } = envelope.v1.tx;
+  const priced = new xdr.Transaction({
+    sourceAccount,
+    seqNum,
+    cond,
+    memo,
+    operations,
+    fee: Number(BASE_FEE),
+    ext: xdr.TransactionExt.sorobanData(sim.transactionData.setResourceFee(sim.minResourceFee).build()),
+  });
+  const inner = new Transaction(
+    xdr.TransactionEnvelope.envelopeTypeTx(new xdr.TransactionV1Envelope({ tx: priced, signatures: [] })),
+    TESTNET.networkPassphrase,
+  );
+  inner.sign(source, ...others);
+  const bump = TransactionBuilder.buildFeeBumpTransaction(source, BASE_FEE, inner, TESTNET.networkPassphrase);
+  bump.sign(source);
+  return bump;
+}
+
 /** Sends a signed transaction and waits for it to be applied. Throws TxError on failure. */
-export async function submit(server: rpc.Server, tx: Transaction): Promise<TxOutcome> {
+export async function submit(server: rpc.Server, tx: SignedTransaction): Promise<TxOutcome> {
   let sent = await server.sendTransaction(tx);
   for (let i = 0; sent.status === "TRY_AGAIN_LATER" && i < 10; i++) {
     await sleep(2000);
@@ -215,23 +291,25 @@ export async function submitOperation(
   if (opts.soroban) {
     tx = await server.prepareTransaction(tx);
   }
-  tx.sign(source, ...(opts.signers ?? []));
-  return submit(server, tx);
+  return submit(server, await signToPay(server, tx, source, opts.signers));
 }
 
 /**
  * Re-sends the operation of an already prepared Soroban transaction with the
  * same footprint and resources but a fresh sequence number, skipping
  * simulation. Used to put an expected rejection (a replay) on-chain as a
- * failed transaction anyone can inspect. Resolves to the failure.
+ * failed transaction anyone can inspect. Resolves to the failure. A failed
+ * call pays no storage rent, so a capped offer is enough.
  */
-export async function resendWithoutSimulation(source: Keypair, prepared: Transaction): Promise<TxError> {
-  const envelope = prepared.toEnvelope();
+export async function resendWithoutSimulation(source: Keypair, prepared: SignedTransaction): Promise<TxError> {
+  const envelope = unwrapped(prepared).toEnvelope();
   if (envelope.type !== "envelopeTypeTx" || envelope.v1.tx.ext.type !== "sorobanData") {
     throw new Error("expected a prepared Soroban transaction");
   }
   const operation = envelope.v1.tx.operations[0];
   if (!operation) throw new Error("prepared transaction has no operation");
+  const resources = new SorobanDataBuilder(envelope.v1.tx.ext.sorobanData);
+  if (envelope.v1.tx.ext.sorobanData.resourceFee > MAX_RESOURCE_FEE) resources.setResourceFee(MAX_RESOURCE_FEE.toString());
   const server = rpcServer();
   const account = await server.getAccount(source.publicKey());
   const tx = new TransactionBuilder(account, {
@@ -239,7 +317,7 @@ export async function resendWithoutSimulation(source: Keypair, prepared: Transac
     networkPassphrase: TESTNET.networkPassphrase,
   })
     .addOperation(operation)
-    .setSorobanData(envelope.v1.tx.ext.sorobanData)
+    .setSorobanData(resources.build())
     .setTimeout(120)
     .build();
   tx.sign(source);
@@ -394,15 +472,21 @@ export interface Token {
 }
 
 function clientOptions(contractId: string, signer?: Keypair): contract.ClientOptions {
+  const server = rpcServer();
   return {
     contractId,
     rpcUrl: TESTNET.rpcUrl,
-    server: rpcServer(),
+    server,
     networkPassphrase: TESTNET.networkPassphrase,
     ...(signer
       ? {
           publicKey: signer.publicKey(),
           ...contract.basicNodeSigner(signer, TESTNET.networkPassphrase),
+          signTransaction: async (unsigned: string) => {
+            const tx = unwrapped(TransactionBuilder.fromXdr(unsigned, TESTNET.networkPassphrase));
+            const signed = await signToPay(server, tx, signer);
+            return { signedTxXdr: signed.toXdr(), signerAddress: signer.publicKey() };
+          },
         }
       : {}),
   };
@@ -449,7 +533,7 @@ export function assertSimulated(tx: contract.AssembledTransaction<unknown>, spec
  * carries the transaction hash and the contract error decoded with `spec`.
  */
 /** Sends a signed transaction and waits for it, for example through a fee sponsor. */
-export type Sender = (tx: Transaction) => Promise<TxOutcome>;
+export type Sender = (tx: SignedTransaction) => Promise<TxOutcome>;
 
 export async function signAndSubmit<T>(
   tx: contract.AssembledTransaction<T>,
@@ -464,7 +548,7 @@ export async function signAndSubmit<T>(
   }
   if (!tx.signed) throw new TxError("transaction was not signed");
   try {
-    const out = await (send ?? ((t: Transaction) => submit(rpcServer(), t)))(tx.signed);
+    const out = await (send ?? ((t: SignedTransaction) => submit(rpcServer(), t)))(tx.signed);
     const result = (out.returnValue ? tx.options.parseResultXdr(out.returnValue) : undefined) as T;
     return { hash: out.hash, result, events: out.events };
   } catch (err) {
