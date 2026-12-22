@@ -288,7 +288,7 @@ Checklists in [docs/hardware-run.md](docs/hardware-run.md). The same YubiKey mad
 | Second tap for an audit | not in this version | _pending_ | _pending_ |
 | Video | _pending_ | _pending_ | _pending_ |
 
-In both runs the signed authenticatorData shows user present, no user verification, and signature counter 7. Each run enrolled a new credential and used it for one tap. No credential on a hardware key has made a second tap yet, so the rule that a card's counter must increase is not tested on hardware.
+In both runs the signed authenticatorData shows user present, no user verification, and signature counter 7. Each enrollment is a new credential, and this key does not keep one count across them. The contract requires a credential's counter to increase between taps. Three taps of one further credential gave 6, 10 and 18: the first is a [paid visit](https://stellar.expert/explorer/testnet/tx/49e3c043a74bbda2d461d2b1119d796e031e4c4a01632e377b96fbfc05d1fcbd) on the current contract, the other two were made on a local test page and checked there. That visit was drawn for audit, and no audit tap was made within the 120 seconds.
 
 ## Threat model
 
