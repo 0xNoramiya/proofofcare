@@ -62,7 +62,11 @@ async function main(): Promise<void> {
   );
 
   const lock = readFileSync(join(ROOT, "Cargo.lock"), "utf8");
-  const sdk = lock.match(/name = "soroban-sdk"\nversion = "([^"]+)"/)?.[1];
+  // Cargo qualifies dependencies by version when the lockfile contains more
+  // than one SDK. The allowlist policy uses an older SDK than care-program.
+  const program = lock.split("[[package]]").find((entry) => entry.trimStart().startsWith('name = "care-program"'));
+  const dependency = program?.match(/"soroban-sdk(?: ([^"]+))?"/);
+  const sdk = dependency && (dependency[1] ?? lock.match(/name = "soroban-sdk"\r?\nversion = "([^"]+)"/)?.[1]);
   if (sdk?.startsWith(`${EXPECTED_PROTOCOL}.`)) add("ok", "soroban-sdk (Cargo.lock)", sdk);
   else add("fail", "soroban-sdk (Cargo.lock)", `${sdk ?? "missing"}, expected ${EXPECTED_PROTOCOL}.x`);
 
