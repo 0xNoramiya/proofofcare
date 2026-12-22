@@ -140,12 +140,17 @@ export class ApiError extends Error {
 }
 
 async function call<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
-  const res = await fetch(path, {
-    method,
-    headers: body === undefined ? {} : { "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const data = (await res.json().catch(() => ({}))) as {
+  const request: RequestInit = { method, cache: "no-store" };
+  if (method === "POST" && body !== undefined) {
+    request.headers = { "content-type": "application/json" };
+    request.body = JSON.stringify(body);
+  }
+  const res = await fetch(path, request);
+  const data = (await res.json().catch(() => {
+    // A static preview may return index.html instead of an API response.
+    if (res.ok) throw new TypeError("Console server unavailable");
+    return {};
+  })) as {
     error?: { name?: string; message?: string; code?: number };
     txHash?: string;
   };

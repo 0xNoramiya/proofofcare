@@ -6,6 +6,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "preview": "vite preview",
+    "test:local": "npm run build && tsx e2e/local.ts",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
     "e2e": "tsx e2e/virtual-authenticator.ts"

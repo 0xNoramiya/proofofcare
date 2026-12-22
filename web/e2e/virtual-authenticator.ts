@@ -14,11 +14,12 @@
 //   npm run e2e                         (server must be running on BASE_URL)
 //   E2E_TRANSPORTS=usb npm run e2e      (one transport only)
 //   E2E_CAREGIVER=0 npm run e2e         (skip the caregiver run)
+//   E2E_SCREENSHOTS=0 npm run e2e       (leave docs/screenshots/ as it is)
 //
 // Screenshots of the first transport go to docs/screenshots/.
 import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { type Browser, chromium, devices } from "playwright";
+import { type Browser, type Page, chromium, devices } from "playwright";
 
 const BASE_URL = process.env.BASE_URL ?? "http://localhost:8787";
 const SHOTS = fileURLToPath(new URL("../../docs/screenshots/", import.meta.url));
@@ -43,12 +44,17 @@ function check(transport: Transport, name: string, ok: boolean, detail = ""): vo
   if (!ok) process.exitCode = 1;
 }
 
+/** This patient's own row: on a shared console another visit can be newer. */
+function payoutRow(page: Page, label: string) {
+  return page.locator(".payout", { has: page.locator(".choice-label", { hasText: new RegExp(`^${label}$`) }) }).first();
+}
+
 async function runFlow(browser: Browser, transport: Transport, screenshots: boolean): Promise<void> {
   const profile = PROFILES[transport];
   const context = await browser.newContext({ ...devices[profile.device], baseURL: BASE_URL });
   const page = await context.newPage();
   const shot = async (name: string) => {
-    if (screenshots) await page.screenshot({ path: `${SHOTS}${name}.png`, fullPage: true });
+    if (screenshots && process.env.E2E_SCREENSHOTS !== "0") await page.screenshot({ path: `${SHOTS}${name}.png`, fullPage: true });
   };
 
   const cdp = await context.newCDPSession(page);
@@ -102,7 +108,7 @@ async function runFlow(browser: Browser, transport: Transport, screenshots: bool
   // rest can be settled by anyone once the audit window ends.
   const drawn = (await page.locator(".facts dd[data-audit]").getAttribute("data-audit")) === "drawn";
   await page.getByRole("link", { name: /Payouts and audits/ }).click();
-  const row = page.locator(".payout").first();
+  const row = payoutRow(page, label);
   await row.waitFor({ timeout: 30_000 });
   // The grants panel loads separately; wait for it so screenshots show it filled.
   await page.locator(".grant-address").first().waitFor({ timeout: 30_000 });
@@ -140,6 +146,7 @@ async function runFlow(browser: Browser, transport: Transport, screenshots: bool
   await page.getByRole("link", { name: /^Outcomes/ }).click();
   const patientRow = page.locator(".payout", { has: page.locator(".choice-label", { hasText: new RegExp(`^${label}$`) }) });
   await patientRow.getByRole("button", { name: /^Cured/ }).click();
+  await page.getByRole("button", { name: "Confirm outcome" }).click();
   const bonus = patientRow.getByText(/^Bonus paid: /);
   await bonus.waitFor({ timeout: 90_000 });
   check(transport, "clinician attestation pays the bonus", true, (await bonus.textContent()) ?? "");
@@ -198,7 +205,7 @@ async function runCaregiverFlow(browser: Browser): Promise<void> {
 
   const drawn = (await page.locator(".facts dd[data-audit]").getAttribute("data-audit")) === "drawn";
   await page.getByRole("link", { name: /Payouts and audits/ }).click();
-  const row = page.locator(".payout").first();
+  const row = payoutRow(page, label);
   await row.waitFor({ timeout: 30_000 });
   if (drawn) {
     await row.getByRole("button", { name: /Patient taps for the auditor/ }).click();

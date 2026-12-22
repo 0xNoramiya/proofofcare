@@ -3,29 +3,37 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#14231d" />
-    <meta name="description" content="Proof of Care: a patient's card tap releases the health worker's pay on Stellar testnet." />
-    <title>Proof of Care</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2314231d'/%3E%3Crect x='8' y='10' width='16' height='12' rx='2.5' fill='none' stroke='%23e9b949' stroke-width='2'/%3E%3C/svg%3E" />
+    <meta name="theme-color" content="#faf3e6" />
+    <meta
+      name="description"
+      content="See how a patient’s card tap can trigger a payment to a community health worker. Explore the Indonesian TB support prototype on Stellar testnet."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Proof of Care | A visit made. A worker paid." />
+    <meta
+      property="og:description"
+      content="Follow a community health visit from a patient’s card tap to a donor-funded payment. Try the simulation or inspect recorded Stellar testnet results."
+    />
+    <meta property="og:image" content="/art/share.jpg" />
+    <meta
+      property="og:image:alt"
+      content="An illustrated patient touching a card to a community health worker’s phone in Indonesia."
+    />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <title>Proof of Care | A visit made. A worker paid.</title>
+    <link rel="icon" type="image/svg+xml" href="/mark.svg" />
+    <link rel="preload" href="/fonts/text.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/display.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/src/style.css" />
+    <script>
+      if (location.hash.startsWith("#/")) document.documentElement.classList.add("in-app");
+    </script>
   </head>
   <body>
-    <header class="masthead">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true"></span>
-        <div>
-          <h1>Proof of Care</h1>
-          <p class="tagline">No tap, no pay.</p>
-        </div>
-      </div>
-      <nav class="tabs" aria-label="Sections">
-        <a href="#/visit" data-tab="visit">Visit <span lang="id">Kunjungan</span></a>
-        <a href="#/payouts" data-tab="payouts">Payouts <span lang="id">Pembayaran</span></a>
-        <a href="#/outcomes" data-tab="outcomes">Outcomes <span lang="id">Hasil</span></a>
-        <a href="#/enroll" data-tab="enroll">Enroll <span lang="id">Daftarkan</span></a>
-      </nav>
-    </header>
-    <main id="app" tabindex="-1"></main>
-    <footer class="footer" id="footer"></footer>
+    <div id="site"><!--public-page--></div>
+    <div id="workspace"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

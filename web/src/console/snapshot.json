@@ -1,0 +1,57 @@
+{
+  "config": {
+    "network": "testnet",
+    "contractId": "CCXDXR5QIQP6M2JPW7RLF73WEZRGATUNGBF64J4MYKCC3NFVZAGEEZ5J",
+    "tokenId": "CCAQW3BPBHY5DZS36BRVC5R3ZGGIOJ4YDCFBKEBB3FB42U4RPS37TN5I",
+    "oracleId": "CDJI4KT7PB6JUTO32PVI4TC7UZY73C7V3EVOIABNEEBS4VDZEZC67OFO",
+    "tokenCode": "TUSD",
+    "rpId": "localhost",
+    "origin": "http://localhost:8787",
+    "kader": "GBZEVKKZH4TS6T42NEC4QV4IT6UC74SRGX6TL4JSVC2MOZ57FFPLXQ22",
+    "auditor": "GAS6CNEAVR7ZVOXHGUXMXVIJBJ5ZXBSLZZ5VGMIRO3ZL3QNZSKEQRK7K",
+    "clinician": "GDAKEHKZF6JOYMIZSDSNCUYAMUOBFRY5LDIBFRYVRMZ5YB6ZPE3HRQYJ",
+    "explorer": "https://stellar.expert/explorer/testnet",
+    "tariffDisplay": "Rp 50.000",
+    "bonusDisplay": "Rp 100.000",
+    "quote": "27203482",
+    "quoteDisplay": "2.7203482 TUSD",
+    "upfrontPercent": 70,
+    "auditPercent": 50,
+    "auditWindow": 120,
+    "adminAccount": {
+      "contractId": "CBRS4IZQVEBFJDF5LO26NEZX7F6KFYJBU4VGF3A553XP2IYRUMK655X7",
+      "deskRule": 1,
+      "deskFunctions": [
+        "enroll",
+        "enroll_account"
+      ],
+      "deskValidUntilLedger": 6889736
+    }
+  },
+  "grants": [
+    {
+      "id": "1",
+      "address": "WCXDXR5QIQP6M2JPW7RLF73WEZRGATUNGBF64J4MYKCC3NFVZAGEEAAAAAAAAAAAAEYPA",
+      "totalDisplay": "6 TUSD",
+      "deposits": [
+        {
+          "txHash": "9a96a531a017e84ab8b8f07d4a419f556fd4c7a9ae147a5444f8eec91567b58d",
+          "from": ""
+        }
+      ]
+    },
+    {
+      "id": "2",
+      "address": "WCXDXR5QIQP6M2JPW7RLF73WEZRGATUNGBF64J4MYKCC3NFVZAGEEAAAAAAAAAAAAJJ4A",
+      "totalDisplay": "4 TUSD",
+      "deposits": [
+        {
+          "txHash": "1e32b4aeb44f78c85b91958877e57a728ac9fccff936433c3f71d0f32898eb44",
+          "from": ""
+        }
+      ]
+    }
+  ],
+  "upfront": 19042437,
+  "bonus": 54406964
+}
