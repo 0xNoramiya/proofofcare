@@ -16,6 +16,10 @@ async function check(page: Page, name: string, fullPage = false) {
     await document.fonts.ready;
   });
   await page.mouse.move(1, 1);
+  await page.evaluate(async () => {
+    const running = document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity);
+    await Promise.allSettled(running.map((a) => a.finished));
+  });
   const width = await page.evaluate(() => document.documentElement.scrollWidth);
   assert(width <= page.viewportSize()!.width + 1, `${name} overflows at ${width}px`);
   if (shots) {

@@ -192,7 +192,7 @@ async function runCaregiverFlow(browser: Browser): Promise<void> {
   console.log(`\n[caregiver] virtual authenticator ${authenticatorId}: the caregiver's USB key`);
 
   await page.goto("/#/enroll");
-  await page.getByRole("button", { name: /Enroll with a caregiver's card/ }).click();
+  await page.getByRole("button", { name: /Enroll with a caregiver’s card/ }).click();
   const enrolled = page.getByText(/^Enrolled as Patient/);
   await enrolled.waitFor({ timeout: 180_000 });
   const label = (await enrolled.textContent())?.replace("Enrolled as ", "") ?? "";

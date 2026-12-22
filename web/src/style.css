@@ -82,10 +82,21 @@ a {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
+label,
+select,
+summary {
+  touch-action: manipulation;
+}
+/* Buttons and cards move when pressed. Everything else dims. */
+:where(a, button:not(:disabled)):not(.btn, .card-face, .tap-card):active {
+  opacity: 0.65;
+}
 button {
   padding: 0;
   border: 0;
   background: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 button:disabled {
   cursor: not-allowed;
@@ -197,7 +208,7 @@ main:focus {
   color: var(--pine);
   transition: color 0.2s var(--ease);
 }
-.text-link svg {
+.icon {
   transition: transform 0.18s var(--ease);
 }
 .btn:active:not(:disabled) {
@@ -267,10 +278,19 @@ main:focus {
 .head-actions {
   gap: clamp(20px, 2vw, 40px);
 }
-.menu-toggle,
+.menu-toggle {
+  display: none;
+}
+.menu-toggle svg {
+  grid-area: 1/1;
+  transition:
+    opacity 0.2s var(--ease),
+    transform 0.2s var(--ease);
+}
 .menu-toggle[aria-expanded="false"] svg + svg,
 .menu-toggle[aria-expanded="true"] svg:first-child {
-  display: none;
+  opacity: 0;
+  transform: scale(0.3);
 }
 .hero {
   position: relative;
@@ -458,10 +478,10 @@ main:focus {
   width: 69%;
   text-decoration: none;
   transform: rotate(-10deg);
-  transition: transform 0.25s var(--ease);
   border-radius: 12px;
 }
 .care-card {
+  transition: transform 0.25s var(--ease);
   aspect-ratio: 1.59;
   background: var(--paper) url("/art/terraces.webp") center/cover;
   border-radius: 4.5% / 7.15%;
@@ -571,6 +591,13 @@ summary svg {
 details[open] summary svg {
   transform: rotate(180deg);
 }
+/* Opening fades the content in. Closing is instant. */
+details[open] > :not(summary) {
+  transition: opacity 0.2s var(--ease);
+  @starting-style {
+    opacity: 0;
+  }
+}
 #faq details[open] summary svg {
   transform: rotate(45deg);
 }
@@ -634,11 +661,27 @@ details[open] summary svg {
   .receipt:hover code {
     text-decoration: underline;
   }
-  .text-link:hover svg {
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  /* An arrow moves the way it points. */
+  :is(.text-link, .btn):hover .icon-arrow {
+    transform: translateX(3px);
+  }
+  .text-link:hover .icon-back {
+    transform: translateX(-3px);
+  }
+  .text-link:hover .icon-down {
     transform: translateY(2px);
   }
-  .card-face:hover {
-    transform: translateY(-5px) rotate(-6deg);
+  .text-link:hover .icon-up {
+    transform: translateY(-2px);
+  }
+  :is(.text-link, .btn):hover .icon-out {
+    transform: translate(1.5px, -1.5px);
+  }
+  /* The drawing moves, not the link, so it cannot slip from under the pointer. */
+  .card-face:hover .care-card {
+    transform: translateY(-5px) rotate(4deg);
   }
 }
 @media (min-width: 1720px) {
@@ -703,9 +746,22 @@ details[open] summary svg {
     padding: 12px 5% 22px;
     background: var(--paper);
     box-shadow: 0 16px 16px #102e2314;
+    opacity: 0;
+    transform: translateY(-8px);
+    transition:
+      opacity 0.15s var(--ease),
+      transform 0.15s var(--ease),
+      display 0.15s allow-discrete;
   }
   .top-row nav.open {
     display: block;
+    opacity: 1;
+    transform: none;
+    transition-duration: 0.2s;
+    @starting-style {
+      opacity: 0;
+      transform: translateY(-8px);
+    }
   }
   .top-row nav a {
     font-size: 17px;
@@ -967,16 +1023,47 @@ details[open] summary svg {
     width: 40px;
   }
 }
+/* What appears after an action: a result, a receipt, the next step. */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+/* The check mark of something that worked. */
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+}
+/* Fades and colors stay. Nothing travels or grows. */
 @media (prefers-reduced-motion: reduce) {
   :root {
     scroll-behavior: auto;
   }
-  *,
-  *::before,
-  *::after {
-    transition: none !important;
-    animation: none !important;
-    scroll-behavior: auto !important;
+  @keyframes rise {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes pop {
+    from {
+      opacity: 0;
+    }
+  }
+  .btn,
+  .icon,
+  .menu-toggle svg,
+  .care-card {
+    transition-property: opacity, background-color, box-shadow;
+  }
+  .top-row nav {
+    transition-property: opacity, visibility, display;
+  }
+  .btn:active:not(:disabled) {
+    transform: none;
+    opacity: 0.8;
   }
 }
 .sim-tag {

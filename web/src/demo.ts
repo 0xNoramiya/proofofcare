@@ -313,6 +313,7 @@ export function renderDemo(root: HTMLElement, lang: Lang, signal: AbortSignal) {
     const { step, paid } = visit;
     const tapping = step === 0 || (step === 3 && paid && phase(paid) === "tap");
     const { title, text, small } = copy(t);
+    const entering = drawn !== undefined && drawn !== view();
     root.replaceChildren(
       art(`<div class="demo-shell">
       <header class="public-head"><div class="wrap top-row">${brand}
@@ -324,7 +325,7 @@ export function renderDemo(root: HTMLElement, lang: Lang, signal: AbortSignal) {
           <button type="button" class="text-link" data-do="restart" ${visit.card ? "" : "hidden"}>${icon("replay", 16)} ${t("New visit", "Kunjungan baru")}</button>
         </div>
         <ol class="demo-steps">${steps.map((s, i) => `<li ${step === i ? 'aria-current="step"' : ""} class="${step >= i ? "reached" : ""}"><span>${i < step ? icon("check", 16) : i + 1}</span>${s}</li>`).join("")}</ol>
-        <div class="demo-content"></div>
+        <div class="demo-content${entering ? " enter" : ""}"></div>
         <div class="demo-bottom">${step === 2 || step === 3 ? `<button type="button" class="text-link" data-do="prev">${icon("back", 17)} ${t("Back", "Kembali")}</button>` : ""}
           <span>${t("Test card and test tokens. The transactions are real, on Stellar testnet.", "Kartu uji dan token uji. Transaksinya nyata di Stellar testnet.")}</span></div>
       </main></div>`),
@@ -361,7 +362,12 @@ export function renderDemo(root: HTMLElement, lang: Lang, signal: AbortSignal) {
   function tick() {
     const { step, paid, due } = visit;
     if (step !== 3 || !paid || working) return;
-    if (drawn !== view()) return draw(false);
+    if (drawn !== view()) {
+      const focused = root.contains(document.activeElement);
+      draw(false);
+      if (focused) root.querySelector("h1")!.focus({ preventScroll: true });
+      return;
+    }
     const clock = root.querySelector(".demo-clock")!;
     const settling = root.querySelector<HTMLButtonElement>('[data-do="settle"]');
     const left = Math.ceil(due - Date.now() / 1000 + (settling ? LEDGER_LAG : 0));

@@ -33,5 +33,5 @@ const paths = {
 export type Icon = keyof typeof paths;
 
 export function icon(name: Icon, size = 20) {
-  return `<svg width="${size}" height="${size}" class="icon" viewBox="0 0 24 24" fill="${name === "play" ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
+  return `<svg width="${size}" height="${size}" class="icon icon-${name}" viewBox="0 0 24 24" fill="${name === "play" ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
 }

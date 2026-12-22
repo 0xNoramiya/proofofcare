@@ -239,8 +239,49 @@
 .tap-card:active {
   cursor: grabbing;
 }
-.tap-card:hover:not(:active) {
-  transform: translateY(-4px) rotate(-8deg);
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .tap-card:hover:not(:active, :disabled) .care-card {
+    transform: translateY(-4px) rotate(4deg);
+  }
+}
+/* The reader shows where the card goes: three rings, then it rests. */
+.reader {
+  position: relative;
+}
+.reader:after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid var(--green);
+  opacity: 0;
+  animation: ring 1.6s 0.8s var(--ease) 3;
+}
+.tapped .reader:after {
+  animation: none;
+}
+@keyframes ring {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.45);
+  }
+}
+/* The next step, after a tap or a press. Not on the first view of the page. */
+.enter > :is(.demo-copy, .scene) {
+  animation: rise 0.24s var(--ease) backwards;
+}
+.enter > .scene {
+  animation-delay: 0.05s;
+}
+.enter .stub-check svg {
+  animation: pop 0.3s 0.15s var(--ease) backwards;
+}
+.replay-note,
+.demo-status > .alert {
+  animation: rise 0.2s var(--ease);
 }
 .tap-hint {
   display: flex;
@@ -273,6 +314,26 @@
 }
 .tapped .tap-flash {
   animation: tap-ok 0.48s 0.2s var(--ease) forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tap-card {
+    transition: none;
+  }
+  .tapped .tap-flash {
+    animation: tap-ok-still 0.2s forwards;
+  }
+  .reader:after {
+    animation: none;
+  }
+}
+@keyframes tap-ok-still {
+  from {
+    transform: translate(-50%, -50%);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%);
+  }
 }
 @keyframes tap-ok {
   0% {

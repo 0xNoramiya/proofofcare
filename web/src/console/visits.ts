@@ -357,7 +357,7 @@ export async function enroll(ctx: Context) {
   const caregiver = action(
     "btn outline",
     glyph("people"),
-    t("Enroll with a caregiver's card", "Daftar dengan kartu pendamping"),
+    t("Enroll with a caregiver’s card", "Daftar dengan kartu pendamping"),
   );
   const test = action("btn outline", glyph("plus"), t("Use a test card", "Gunakan kartu uji"));
   const testCaregiver = action(

@@ -223,7 +223,11 @@ export function confirmAction(ctx: Context, heading: string, detail: string, con
     dialog.close();
     onConfirm();
   };
-  dialog.onclose = () => dialog.remove();
+  // It leaves the page once its exit transition is over.
+  dialog.onclose = () =>
+    void Promise.allSettled(dialog.getAnimations().map((a) => a.finished)).then(() => dialog.remove());
+  // One that is still closing makes way.
+  ctx.host.querySelector("dialog")?.remove();
   ctx.host.append(dialog);
   dialog.showModal();
   cancel.focus();

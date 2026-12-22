@@ -132,7 +132,8 @@ export async function renderConsole(root: HTMLElement, lang: Lang, path: string,
   try {
     // A paid receipt is already complete. Do not hide it behind another
     // network request while the audit clock is running.
-    const cfg = (page === "result" && testnetConfig) || (await api.config());
+    // Between pages nothing in it changes but the rate, which only Program shows.
+    const cfg = (page !== "program" && testnetConfig) || (await api.config());
     if (signal.aborted) return;
     testnetConfig = cfg;
     const ctx: Context = { t, cfg, ready, refresh, signal, host: content };

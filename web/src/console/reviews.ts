@@ -141,11 +141,13 @@ export async function payouts(ctx: Context) {
       t("Payouts and audits", "Pembayaran dan audit"),
       reload(ctx),
     ),
-    box("stack", queue, grantPanel),
+    box("stack", queue),
   );
   void grants(ctx, grantPanel);
   const { now, payouts: rows } = await api.payouts();
   if (ctx.signal.aborted) return;
+  // Below the visits, so it joins the page with them instead of being pushed down.
+  queue.after(grantPanel);
   if (!rows.length) {
     queue.replaceChildren(
       empty(
