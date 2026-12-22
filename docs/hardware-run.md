@@ -7,7 +7,7 @@ The product targets FIDO2 NFC cards tapped on a kader's Android phone. No NFC ca
 | Run | Status |
 |-----|--------|
 | [1. Dry run with virtual authenticators](#1-dry-run-with-virtual-authenticators) | Automated (`make e2e`) |
-| [2. YubiKey on a desktop](#2-yubikey-on-a-desktop) | Done. Results in README.md, "Real hardware runs" |
+| [2. YubiKey on a desktop](#2-yubikey-on-a-desktop) | Enroll, visit and replay done on the current contract. Audit tap pending. Results in README.md, "Real hardware runs" |
 | [3. YubiKey on an Android phone over USB-C](#3-yubikey-on-an-android-phone-over-usb-c) | Planned |
 
 ## What you need

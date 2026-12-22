@@ -91,7 +91,7 @@ Screenshots from `make e2e`: the real web app on a Pixel 7 viewport, with Chrome
 | Patient card in `make demo` | **Simulated.** A software P-256 authenticator in Node that emits the same bytes as a U2F key over NFC |
 | Patient card in `make e2e` | **Simulated.** Chrome's virtual authenticator driving the real web UI twice: U2F over NFC on a phone viewport, then CTAP2 over USB on a desktop viewport |
 | NFC card on a real phone | **Not tested on hardware.** No NFC card was available. NFC is covered only by Chrome's virtual NFC authenticator in `make e2e` |
-| USB security key (YubiKey) in a desktop browser | **Real, on the first contract version.** A YubiKey over USB, in Chrome on Windows, enrolled and signed a visit that paid the kader on testnet, and the replay failed on-chain. That run predates the beacon, audits and rupiah tariff. A run on the current contract is pending |
+| USB security key (YubiKey) in a desktop browser | **Real, on the current contract**, hashes below. A YubiKey over USB, in Chrome on Windows, enrolled and signed a visit that paid the kader on testnet, and the replay failed on-chain. A second tap of the key for an audit is pending |
 | YubiKey over USB-C on an Android phone | **Planned.** Checklist in [docs/hardware-run.md](docs/hardware-run.md) |
 | Console and relayer server | **Real code**, local development server without login (binds to 127.0.0.1) |
 | Patients | **Fictional** labels ("Patient A") and random handles |
@@ -276,16 +276,19 @@ One batch of three visits cost 82,256 stroops in network fees. One visit in the 
 
 ### Real hardware runs
 
-Checklists in [docs/hardware-run.md](docs/hardware-run.md). The desktop run used the first version of the contract, `CACIBNRP46FCPXGXTAB2M2TUPYHLPCP34KU373VWLNR3RQYS74AOOTOS`, which paid a flat 3 TUSD per visit, before the beacon, audits and rupiah tariff. Its signed authenticatorData shows user present, no user verification, and signature counter 7.
+Checklists in [docs/hardware-run.md](docs/hardware-run.md). The same YubiKey made both desktop runs. The first used the first version of the contract, which paid a flat 3 TUSD per visit, before the beacon, audits and rupiah tariff. The second, on 2026-12-22 (UTC), used the deployment above.
 
-| Item | YubiKey over USB, Windows desktop | YubiKey over USB-C, Android phone |
-|------|-----------------------------------|-----------------------------------|
-| Browser | Chrome on Windows, `http://localhost:8787` (also tried in Edge; the hashes below are from Chrome) | _pending_ |
-| `care_program` contract | [`CACIBNRP…AOOTOS`](https://stellar.expert/explorer/testnet/contract/CACIBNRP46FCPXGXTAB2M2TUPYHLPCP34KU373VWLNR3RQYS74AOOTOS) | _pending_ |
-| Enroll | [`b694ba16…35761a75`](https://stellar.expert/explorer/testnet/tx/b694ba163cda881272dca1fc89e8f01a8537847a549fadc9f4238c9b35761a75) | _pending_ |
-| Paid visit | [`3b273183…3f16c790`](https://stellar.expert/explorer/testnet/tx/3b27318300d9584e6f99abe48d748f551481d2197a10ced770da8b8b3f16c790) (3 TUSD) | _pending_ |
-| Replay rejected | [`d71dbb6f…0a3c409d`](https://stellar.expert/explorer/testnet/tx/d71dbb6f421b70694db4c6a503f9eee4fbd4847c23402f1c9f6870cf0a3c409d) (`NonceUsed`) | _pending_ |
-| Video | _pending_ | _pending_ |
+| Item | Desktop, first contract version | Desktop, current contract | Android phone, USB-C |
+|------|------|------|------|
+| Browser | Chrome on Windows, `http://localhost:8787` (also tried in Edge) | Chrome on Windows, `http://localhost:8787` | _pending_ |
+| `care_program` contract | [`CACIBNRP…AOOTOS`](https://stellar.expert/explorer/testnet/contract/CACIBNRP46FCPXGXTAB2M2TUPYHLPCP34KU373VWLNR3RQYS74AOOTOS) | [`CCXDXR5Q…GEEZ5J`](https://stellar.expert/explorer/testnet/contract/CCXDXR5QIQP6M2JPW7RLF73WEZRGATUNGBF64J4MYKCC3NFVZAGEEZ5J) | _pending_ |
+| Enroll | [`b694ba16…35761a75`](https://stellar.expert/explorer/testnet/tx/b694ba163cda881272dca1fc89e8f01a8537847a549fadc9f4238c9b35761a75) | [`91dc0d1a…706f26f2`](https://stellar.expert/explorer/testnet/tx/91dc0d1a99c31de2a8d28b4ba6902ebc8baf7d1b65329a3c0f9a358e706f26f2) | _pending_ |
+| Paid visit | [`3b273183…3f16c790`](https://stellar.expert/explorer/testnet/tx/3b27318300d9584e6f99abe48d748f551481d2197a10ced770da8b8b3f16c790) (3 TUSD) | [`1502cbb9…23402903`](https://stellar.expert/explorer/testnet/tx/1502cbb9711dae3012524cc0e05762d7ff904759e0422d5d3f8b516f23402903) (1.9042437 TUSD at once, 0.8161045 held; not drawn for audit) | _pending_ |
+| Replay rejected | [`d71dbb6f…0a3c409d`](https://stellar.expert/explorer/testnet/tx/d71dbb6f421b70694db4c6a503f9eee4fbd4847c23402f1c9f6870cf0a3c409d) (`NonceUsed`) | [`be3147a8…bae3c5a3`](https://stellar.expert/explorer/testnet/tx/be3147a8c7649b312a36bb87e4ce8017552b158e0c2ea1710a906891bae3c5a3) (`NonceUsed`) | _pending_ |
+| Second tap for an audit | not in this version | _pending_ | _pending_ |
+| Video | _pending_ | _pending_ | _pending_ |
+
+In both runs the signed authenticatorData shows user present, no user verification, and signature counter 7. Each run enrolled a new credential and used it for one tap. No credential on a hardware key has made a second tap yet, so the rule that a card's counter must increase is not tested on hardware.
 
 ## Threat model
 
@@ -369,7 +372,7 @@ Conversations with a TB program holder, TB kader and puskesmas TB staff. Roles o
 
 ## Roadmap
 
-1. YubiKey runs on the current contract: desktop again, then Android over USB-C, then an NFC card once one is available.
+1. Hardware runs: an audit tap with the YubiKey, then Android over USB-C, then an NFC card once one is available.
 2. The remaining designed item above.
 3. Contract: card and role revocation, a donor-controlled sweep, a lower bound on each payment, the patient's tap on outcome attestations (security notes F-02, F-03, F-13, F-15).
 4. Handle rotation per treatment episode.
