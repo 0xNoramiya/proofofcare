@@ -9,6 +9,7 @@ function evidence(t: Translator) {
       [
         ["usb", t("Visit signed on desktop", "Kunjungan di desktop"), "1.9042437 TUSD"],
         ["usbReplay", t("Same signature retried", "Tanda tangan dikirim ulang"), "NonceUsed (#3)"],
+        ["usbAudit", t("Second tap for auditor", "Tap kedua saat audit"), t("Released", "Dicairkan")],
       ],
     ],
     [

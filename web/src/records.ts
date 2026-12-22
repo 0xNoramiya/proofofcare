@@ -1,4 +1,4 @@
-// Public receipts from the 21 Dec 2026 UTC demo and the 22 Dec USB run.
+// Public receipts from the 21 Dec 2026 UTC demo and the 22 Dec USB runs.
 // Pin these here because a local setup replaces deployments/testnet.json.
 export const receipts = {
   visit: "185bbecb2313f2438054240cb7989fef5d988714d6bd73b9f2a295288f278a14",
@@ -13,4 +13,5 @@ export const receipts = {
   batch: "54132e074035e6d027f09ccc174fc3109ebefae3c49941c2437351d4e5bc4556",
   usb: "1502cbb9711dae3012524cc0e05762d7ff904759e0422d5d3f8b516f23402903",
   usbReplay: "be3147a8c7649b312a36bb87e4ce8017552b158e0c2ea1710a906891bae3c5a3",
+  usbAudit: "595d72efa2d59978adc9fb8c593085c598e92dc0589966955669324db0373c48",
 } as const;

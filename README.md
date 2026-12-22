@@ -94,7 +94,7 @@ Screenshots from `make e2e`: the real web app on a Pixel 7 viewport, with Chrome
 | Patient card in `make e2e` | **Simulated.** Chrome's virtual authenticator driving the real web UI twice: U2F over NFC on a phone viewport, then CTAP2 over USB on a desktop viewport |
 | Test card on the website | **Real transactions, simulated card.** A P-256 key that the visitor's browser makes and keeps in its local storage ([testcard.ts](web/src/testcard.ts)). It signs the same bytes as a FIDO2 card, and the contract checks them in the same way. It proves no physical card: a click sets the user-present flag. The console marks these patients "Test card" |
 | NFC card on a real phone | **Not tested on hardware.** No NFC card was available. NFC is covered only by Chrome's virtual NFC authenticator in `make e2e` |
-| USB security key (YubiKey) in a desktop browser | **Real, on the current contract**, hashes below. A YubiKey over USB, in Chrome on Windows, enrolled and signed a visit that paid the kader on testnet, and the replay failed on-chain. A second tap of the key for an audit is pending |
+| USB security key (YubiKey) in a desktop browser | **Real, on the current contract**, hashes below. A YubiKey over USB, in Chrome on Windows, enrolled and signed a visit that paid the kader on testnet, and the replay failed on-chain. On the hosted console a visit was drawn for audit, and a second tap of the key released the held share |
 | YubiKey over USB-C on an Android phone | **Planned.** Checklist in [docs/hardware-run.md](docs/hardware-run.md) |
 | Console and relayer server | **Real code**, a server without login. It binds to 127.0.0.1 unless hosted, and limits requests on a public address ([docs/deploy.md](docs/deploy.md)) |
 | Patients | **Fictional** labels ("Patient A") and random handles |
@@ -283,19 +283,19 @@ One batch of three visits cost 82,256 stroops in network fees. One visit in the 
 
 ### Real hardware runs
 
-Checklists in [docs/hardware-run.md](docs/hardware-run.md). The same YubiKey made both desktop runs. The first used the first version of the contract, which paid a flat 3 TUSD per visit, before the beacon, audits and rupiah tariff. The second, on 2026-12-22 (UTC), used the deployment above.
+Checklists in [docs/hardware-run.md](docs/hardware-run.md). The same YubiKey made the three desktop runs. The first used the first version of the contract, which paid a flat 3 TUSD per visit, before the beacon, audits and rupiah tariff. The second, on 2026-12-22 (UTC), used the deployment above. The third, on the same day, used the hosted console and its own deployment of the current contract. Its visit was drawn for audit, and a second touch of the key passed it.
 
-| Item | Desktop, first contract version | Desktop, current contract | Android phone, USB-C |
-|------|------|------|------|
-| Browser | Chrome on Windows, `http://localhost:8787` (also tried in Edge) | Chrome on Windows, `http://localhost:8787` | _pending_ |
-| `care_program` contract | [`CACIBNRP…AOOTOS`](https://stellar.expert/explorer/testnet/contract/CACIBNRP46FCPXGXTAB2M2TUPYHLPCP34KU373VWLNR3RQYS74AOOTOS) | [`CCXDXR5Q…GEEZ5J`](https://stellar.expert/explorer/testnet/contract/CCXDXR5QIQP6M2JPW7RLF73WEZRGATUNGBF64J4MYKCC3NFVZAGEEZ5J) | _pending_ |
-| Enroll | [`b694ba16…35761a75`](https://stellar.expert/explorer/testnet/tx/b694ba163cda881272dca1fc89e8f01a8537847a549fadc9f4238c9b35761a75) | [`91dc0d1a…706f26f2`](https://stellar.expert/explorer/testnet/tx/91dc0d1a99c31de2a8d28b4ba6902ebc8baf7d1b65329a3c0f9a358e706f26f2) | _pending_ |
-| Paid visit | [`3b273183…3f16c790`](https://stellar.expert/explorer/testnet/tx/3b27318300d9584e6f99abe48d748f551481d2197a10ced770da8b8b3f16c790) (3 TUSD) | [`1502cbb9…23402903`](https://stellar.expert/explorer/testnet/tx/1502cbb9711dae3012524cc0e05762d7ff904759e0422d5d3f8b516f23402903) (1.9042437 TUSD at once, 0.8161045 held; not drawn for audit) | _pending_ |
-| Replay rejected | [`d71dbb6f…0a3c409d`](https://stellar.expert/explorer/testnet/tx/d71dbb6f421b70694db4c6a503f9eee4fbd4847c23402f1c9f6870cf0a3c409d) (`NonceUsed`) | [`be3147a8…bae3c5a3`](https://stellar.expert/explorer/testnet/tx/be3147a8c7649b312a36bb87e4ce8017552b158e0c2ea1710a906891bae3c5a3) (`NonceUsed`) | _pending_ |
-| Second tap for an audit | not in this version | _pending_ | _pending_ |
-| Video | _pending_ | _pending_ | _pending_ |
+| Item | Desktop, first contract version | Desktop, current contract | Desktop, hosted console | Android phone, USB-C |
+| ------ | ------ | ------ | ------ | ------ |
+| Browser | Chrome on Windows, `http://localhost:8787` (also tried in Edge) | Chrome on Windows, `http://localhost:8787` | Chrome on Windows, `https://proofofcare.fly.dev` | _pending_ |
+| `care_program` contract | [`CACIBNRP…AOOTOS`](https://stellar.expert/explorer/testnet/contract/CACIBNRP46FCPXGXTAB2M2TUPYHLPCP34KU373VWLNR3RQYS74AOOTOS) | [`CCXDXR5Q…GEEZ5J`](https://stellar.expert/explorer/testnet/contract/CCXDXR5QIQP6M2JPW7RLF73WEZRGATUNGBF64J4MYKCC3NFVZAGEEZ5J) | [`CCOEMEXE…GTBIMD`](https://stellar.expert/explorer/testnet/contract/CCOEMEXEAZQ3OVSQF7VZUIOYEK5YOGQEJIMFNUROZ24BBPJIBZGTBIMD) | _pending_ |
+| Enroll | [`b694ba16…35761a75`](https://stellar.expert/explorer/testnet/tx/b694ba163cda881272dca1fc89e8f01a8537847a549fadc9f4238c9b35761a75) | [`91dc0d1a…706f26f2`](https://stellar.expert/explorer/testnet/tx/91dc0d1a99c31de2a8d28b4ba6902ebc8baf7d1b65329a3c0f9a358e706f26f2) | [`17ca4d15…eed9e9d8`](https://stellar.expert/explorer/testnet/tx/17ca4d154c1de0a62b7dc22f536828725ebddbeac3707ffd81bfeb43eed9e9d8) | _pending_ |
+| Paid visit | [`3b273183…3f16c790`](https://stellar.expert/explorer/testnet/tx/3b27318300d9584e6f99abe48d748f551481d2197a10ced770da8b8b3f16c790) (3 TUSD) | [`1502cbb9…23402903`](https://stellar.expert/explorer/testnet/tx/1502cbb9711dae3012524cc0e05762d7ff904759e0422d5d3f8b516f23402903) (1.9042437 TUSD at once, 0.8161045 held; not drawn for audit) | [`e7ca0a0c…e59f97a4`](https://stellar.expert/explorer/testnet/tx/e7ca0a0c6ee9588968b316c73930145e1ea27309bd7d3e57f486273de59f97a4) (1.9042437 TUSD at once, 0.8161045 held; drawn for audit) | _pending_ |
+| Replay rejected | [`d71dbb6f…0a3c409d`](https://stellar.expert/explorer/testnet/tx/d71dbb6f421b70694db4c6a503f9eee4fbd4847c23402f1c9f6870cf0a3c409d) (`NonceUsed`) | [`be3147a8…bae3c5a3`](https://stellar.expert/explorer/testnet/tx/be3147a8c7649b312a36bb87e4ce8017552b158e0c2ea1710a906891bae3c5a3) (`NonceUsed`) | not repeated | _pending_ |
+| Second tap for an audit | not in this version | not drawn | [`595d72ef…b0373c48`](https://stellar.expert/explorer/testnet/tx/595d72efa2d59978adc9fb8c593085c598e92dc0589966955669324db0373c48) (35 s after the visit; 0.8161045 TUSD released to the kader) | _pending_ |
+| Video | _pending_ | _pending_ | _pending_ | _pending_ |
 
-In both runs the signed authenticatorData shows user present, no user verification, and signature counter 7. Each enrollment is a new credential, and this key does not keep one count across them. The contract requires a credential's counter to increase between taps. Three taps of one further credential gave 6, 10 and 18: the first is a [paid visit](https://stellar.expert/explorer/testnet/tx/49e3c043a74bbda2d461d2b1119d796e031e4c4a01632e377b96fbfc05d1fcbd) on the current contract, the other two were made on a local test page and checked there. That visit was drawn for audit, and no audit tap was made within the 120 seconds.
+In every run the signed authenticatorData shows user present and no user verification. The visits of the first two runs carry signature counter 7. In the third the visit carries 9 and the audit tap 12, and both signatures verify against the enrolled key. Each enrollment is a new credential, and this key does not keep one count across them. The contract requires a credential's counter to increase between taps. Three taps of one further credential gave 6, 10 and 18: the first is a [paid visit](https://stellar.expert/explorer/testnet/tx/49e3c043a74bbda2d461d2b1119d796e031e4c4a01632e377b96fbfc05d1fcbd) on the current contract, the other two were made on a local test page and checked there. That visit was drawn for audit, and no audit tap was made within the 120 seconds.
 
 ## Threat model
 
@@ -379,7 +379,7 @@ Conversations with a TB program holder, TB kader and puskesmas TB staff. Roles o
 
 ## Roadmap
 
-1. Hardware runs: an audit tap with the YubiKey, then Android over USB-C, then an NFC card once one is available.
+1. Hardware runs: Android over USB-C, then an NFC card once one is available.
 2. The remaining designed item above.
 3. Contract: card and role revocation, a donor-controlled sweep, a lower bound on each payment, the patient's tap on outcome attestations (security notes F-02, F-03, F-13, F-15).
 4. Handle rotation per treatment episode.
