@@ -16,13 +16,13 @@ function evidence(t: Translator) {
     [
       t("Software card", "Simulasi kartu"),
       [
-        ["visit", t("Paid at the tap", "Dibayar saat kartu ditempelkan"), "1.9042437 TUSD"],
+        ["visit", t("Paid at the tap", "Dibayar saat kartu ditempelkan"), "1.8990775 TUSD"],
         ["replay", t("Duplicate refused", "Duplikat ditolak"), "NonceUsed (#3)"],
         ["caregiver", t("Caregiver visit", "Kunjungan dengan pendamping"), t("Paid", "Dibayar")],
         ["pass", t("Second tap for auditor", "Tap kedua saat audit"), t("Released", "Dicairkan")],
         ["expire", t("Missed second tap", "Tanpa tap kedua"), t("Returned", "Dikembalikan")],
         ["settle", t("No audit requested", "Tanpa audit"), t("Released", "Dicairkan")],
-        ["bonus", t("Outcome bonus", "Bonus hasil pengobatan"), "5.4406964 TUSD"],
+        ["bonus", t("Outcome bonus", "Bonus hasil pengobatan"), "5.4259359 TUSD"],
         ["batch", t("Private batch of 3 taps", "3 tap dalam mode privat"), "8.1610446 TUSD"],
       ],
     ],
@@ -38,7 +38,7 @@ function evidence(t: Translator) {
     .map(
       ([label, records], idx) => `
     <details name="records" ${idx === 0 ? "open" : ""}>
-      <summary>${label} <span>${idx === 0 ? "22" : "21"} ${t("Dec", "Des")} 2026</span>${icon("expand")}</summary>
+      <summary>${label} <span>${idx === 1 ? t("21 and 22", "21 dan 22") : "22"} ${t("Dec", "Des")} 2026</span>${icon("expand")}</summary>
       ${records
         .map(
           ([
