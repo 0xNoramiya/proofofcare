@@ -1,5 +1,4 @@
-# Every target has an npm equivalent for Windows users: `npm run <target>`
-# (run `npm ci` once first; make does that for you).
+# See docs/README.md for npm equivalents and optional browser dependencies.
 
 NPM_STAMP := node_modules/.package-lock.json
 
@@ -7,13 +6,13 @@ NPM_STAMP := node_modules/.package-lock.json
 
 help:
 	@echo "make check   verify toolchain versions and testnet reachability"
-	@echo "make test    contract tests, TypeScript typecheck, vitest (no network)"
+	@echo "make test    contract and batch tests, TypeScript typecheck, Vitest"
 	@echo "make lint    cargo fmt --check and clippy -D warnings"
-	@echo "make build   build both contract Wasms and the web app"
+	@echo "make build   build the seven contract Wasm files and the web app"
 	@echo "make setup   fresh testnet deployment: keys, TUSD, fx_oracle, care_program, roles"
 	@echo "make dev     build the web app and serve console + relayer on :8787"
 	@echo "make demo    fresh deployment + headless end-to-end checks, about 8 min (software cards)"
-	@echo "make e2e     browser test with a virtual authenticator (needs make dev running)"
+	@echo "make e2e     testnet browser tests (needs make dev, updates docs/screenshots)"
 	@echo "make relayer start an OpenZeppelin Relayer in Docker that pays fees (optional)"
 	@echo "make cctp    USDC from Arc testnet to a grant address with Circle CCTP, then a paid visit (optional)"
 	@echo "make offramp A kader cashes out a USDC visit payment at Stellar's test anchor, SEP-24 (optional, simulated payout)"

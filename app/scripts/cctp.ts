@@ -89,7 +89,7 @@ function arcKey(): Hex {
     if (match) return match[1] as Hex;
   }
   const key = generatePrivateKey();
-  writeFileSync(CCTP_ENV_PATH, `# Throwaway Arc testnet wallet for make cctp. Never use it on mainnet.\nCCTP_ARC_SECRET=${key}\n`, {
+  writeFileSync(CCTP_ENV_PATH, `# Throwaway Arc testnet wallet for make cctp. Do not commit.\nCCTP_ARC_SECRET=${key}\n`, {
     mode: 0o600,
   });
   chmodSync(CCTP_ENV_PATH, 0o600);

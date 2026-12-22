@@ -10,5 +10,4 @@
 web/node_modules
 web/dist
 web/e2e
-web/screenshots
 **/.env*

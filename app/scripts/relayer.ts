@@ -57,7 +57,7 @@ async function main(): Promise<void> {
   };
   writeFileSync(
     RELAYER_ENV_PATH,
-    `# Written by make relayer. Testnet only. Do not commit.\n${Object.entries(env)
+    `# Written by make relayer. Do not commit.\n${Object.entries(env)
       .map(([k, v]) => `${k}=${v}`)
       .join("\n")}\n`,
     { mode: 0o600 },

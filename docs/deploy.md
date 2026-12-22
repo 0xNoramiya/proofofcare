@@ -1,84 +1,90 @@
-# Hosting the console
+# Hosting the testnet console
 
-`make dev` serves the console on your own computer. This page puts the same server on a public HTTPS address with [Fly](https://fly.io), on Stellar testnet. This repository's console runs that way at [proofofcare.fly.dev](https://proofofcare.fly.dev/#/visit).
+[Developer guide](README.md) · [Configuration](reference.md) · [Hosted receipts](evidence.md#programs-and-roles)
 
-## Why Fly
+The [public console](https://proofofcare.fly.dev/#/visit) runs the site and its signing server on one [Fly](https://fly.io/) machine. **Anyone with access can enroll credentials, fail audits and attest outcomes.**
 
-The server is one long-running process with state:
+## Deployment model
 
-- visits waiting for a card tap are in memory between two requests, the challenge and the signed submit;
-- patient and visit lists are files;
-- all visitors share a few signing accounts, so their transactions must go out one at a time.
+The landing page is static. The guided visit and console require the [same-origin API](../web/src/api.ts). The [server](../app/src/server.ts) keeps pending challenges and recent replay data in memory, writes patient and visit lists to disk and serializes operations that share signing accounts.
 
-A Vercel Function has no permanent disk, and two requests can reach two instances that do not share memory. Hosting the console there would first need the pending visits, the lists and the queue moved to a hosted database. The public page, guided demo and sample app are static files and can be served from anywhere (`npm run build:web`, then `web/dist`).
+Run **one machine with a persistent volume**. Another instance would have its own queue, pending challenges and lists. Horizontal scaling or serverless hosting would first require shared records, pending state and transaction coordination.
 
-Fly runs the server unchanged on one machine with a volume. Run exactly one machine: a second one would have its own memory, lists and queue.
+| Resource | Local | Hosted |
+| --- | --- | --- |
+| Setup secrets | `.env` | `.env.hosted` on the setup machine |
+| Public deployment | [testnet.json](../deployments/testnet.json) | [hosted.json](../deployments/hosted.json) |
+| Console records | `app/data/` | `/data` on Fly |
+| WebAuthn RP ID | `localhost` | The public host name |
 
-## The address comes first
-
-A WebAuthn card is bound to the site's host name, and the contract stores `sha256(RP_ID)`. The hosted console therefore has its own contracts, keys and records, next to the local ones:
-
-| | Local | Hosted (`DEPLOYMENT=hosted`) |
-|---|---|---|
-| Secrets | `.env` | `.env.hosted` (gitignored) |
-| Public values | `deployments/testnet.json` | `deployments/hosted.json` |
-| Records | `app/data/` | the volume, at `/data` |
-
-Changing the address later means a new setup, and enrolling every card again. To use another name, replace `proofofcare` in `fly.toml` (`app`, `RP_ID`, `ORIGIN`, `PUBLIC_SITE_ORIGIN`) and below.
+The [Dockerfile](../Dockerfile) builds the site and copies the public deployment records into the image. The runtime uses Node's type stripping. The [build context](../.dockerignore) excludes local keys and records.
 
 ## First deployment
 
-```bash
-fly auth login
-fly apps create proofofcare
+Use the [testnet prerequisites](README.md#testnet-setup), the Fly CLI and a Fly account. The following commands create hosted resources and new Stellar testnet contracts. Use a fresh working copy for your own site. A new setup replaces the hosted keys and snapshot.
 
-cat > .env.hosted <<'END'
-RP_ID=proofofcare.fly.dev
-ORIGIN=https://proofofcare.fly.dev
+1. Choose an available app name. In [fly.toml](../fly.toml), set `app` to that name, `RP_ID` to its `.fly.dev` host, and both `ORIGIN` and `PUBLIC_SITE_ORIGIN` to its full HTTPS origin. The latter is a build argument for the social image. Set these before setup. A new RP ID requires redeployment and re-enrollment.
+2. From the repository root, create the app and contracts. The example reads the app name from the edited file. It uses the configured Singapore region (`sin`).
+
+```sh
+npm ci
+app_name="$(sed -n 's/^app = "\([^"]*\)"/\1/p' fly.toml)"
+fly auth login
+fly apps create "$app_name"
+
+umask 077
+cat > .env.hosted <<END
+RP_ID=$app_name.fly.dev
+ORIGIN=https://$app_name.fly.dev
 PROGRAM_TUSD=100000
 DESK_DAYS=90
 END
-DEPLOYMENT=hosted npm run setup      # contracts for this address
-
+DEPLOYMENT=hosted npm run setup
 fly volumes create data --region sin --size 1
-grep -E '^(OPERATOR|RELAYER|AUDITOR|CLINICIAN|ENROLLER)_SECRET=' .env.hosted | fly secrets import --stage
-fly deploy --ha=false                # one machine
 ```
 
-Only those five keys leave your computer. The program holder's key (`ADMIN_SECRET`), the TUSD issuer and the kaders' keys stay in `.env.hosted`. The image is built from the files listed in `.dockerignore`, so no `.env` file or local record can enter it.
+3. Stage only the five operational keys and deploy a single machine. Keep the program holder, issuer and worker keys on the setup machine.
 
-Open `https://proofofcare.fly.dev/#/visit`. The tag at the top must say **Stellar testnet**. Check it with a software key: `BASE_URL=https://proofofcare.fly.dev E2E_SCREENSHOTS=0 npm run e2e`.
+```sh
+grep -E '^(OPERATOR|RELAYER|AUDITOR|CLINICIAN|ENROLLER)_SECRET=' .env.hosted | fly secrets import --stage
+fly deploy --ha=false
+```
 
-## Limits on a public address
+4. Open the site's `/#/program` page. Confirm **Stellar testnet**, the RP ID and the program address against [the hosted snapshot](../deployments/hosted.json). For an optional connected check, install Chromium as in [browser tests](README.md#browser-tests) and run `BASE_URL="https://$app_name.fly.dev" E2E_SCREENSHOTS=0 npm run e2e`. This sends testnet transactions.
 
-Anyone who opens the console can play every role: enroll a card, fail an audit, attest an outcome. When `ORIGIN` is not localhost the server sets limits:
+## Public limits
 
-| Limit | Value |
-|---|---|
-| Changes per visitor address | 60 in 10 minutes, 120 a day |
-| Reads per visitor address | 300 in 10 minutes |
-| Transactions for the whole site | 300 per UTC day, or `DAILY_TRANSACTIONS` |
+When the host in `ORIGIN` differs from both `localhost` and `127.0.0.1`, the [server](../app/src/server.ts) enables the following [in-memory limits](../app/src/limits.ts).
 
-They slow abuse down and do not stop someone with many addresses. The counters are in memory and start over when the server restarts. Transactions from different visitors wait for each other, about 5 seconds each.
+| Scope | Default |
+| --- | --- |
+| API reads per visitor address, except `GET /api/config` | 300 per 10 minutes |
+| API writes per visitor address | 60 per 10 minutes and 120 per 24 hours |
+| Budget across visitors | 300 operations per UTC day, configurable with `DAILY_TRANSACTIONS` |
 
-Fees are paid by the relayer account directly. The OpenZeppelin Relayer of `make relayer` is not part of the hosted console.
+The budget counts enrollment, visit submission and replay, audit pass and fail, settlement and outcome requests, excluding HTTP 400 responses. A caregiver enrollment can send multiple transactions. The budget is an approximate control on requests. The counters reset on restart. Fly provides the visitor address through `fly-client-ip`. These limits cannot prevent abuse from multiple addresses.
+
+The hosted console pays fees directly through its testnet accounts. The optional local OpenZeppelin Relayer is outside the image.
 
 ## Upkeep
 
-| Task | Command |
-|---|---|
-| New version | `fly deploy --ha=false`. Lists on the volume stay. Visits waiting for a tap are lost: tap again |
-| Logs | `fly logs` |
-| After a testnet reset, when `DESK_DAYS` have passed, or when the program is out of TUSD | `DEPLOYMENT=hosted npm run setup`, then the `fly secrets import` line, then `fly deploy --ha=false`. Cards enroll again |
-| Stop paying | `fly apps destroy proofofcare` deletes the machine and the volume |
+- For a new version, run `fly deploy --ha=false`. Records on the volume survive. Request a new challenge for any interrupted visit. Use `fly logs` to diagnose startup failures.
+- After a testnet reset, desk expiry or depletion of the program, repeat hosted setup with the existing host settings, stage the five new secrets and deploy the new image. Keep the snapshot and keys from the same run. Enroll cards again.
+- To permanently retire your own demo, `fly apps destroy "$app_name"` removes the app and its volume. Verify the app name and preserve needed records first.
 
-## Try the image locally
+## Check the image locally
 
-Against the local deployment, with `make dev` stopped:
+With local setup complete and `make dev` stopped, use a temporary environment file. This example uses the default local origin and RP ID.
 
-```bash
+```sh
 docker build -t proofofcare .
-grep -E '^(OPERATOR|RELAYER|AUDITOR|CLINICIAN|ENROLLER)_SECRET=' .env > .env.image
-docker run --rm -p 127.0.0.1:8787:8787 --env-file .env.image -e HOST=0.0.0.0 -e DATA_DIR=/data proofofcare
-make e2e        # in another terminal
+(
+  env_file="$(mktemp)"
+  trap 'rm -f "$env_file"' EXIT
+  grep -E '^(OPERATOR|RELAYER|AUDITOR|CLINICIAN|ENROLLER)_SECRET=' .env > "$env_file"
+  docker run --rm -p 127.0.0.1:8787:8787 --env-file "$env_file" \
+    -e HOST=0.0.0.0 -e DATA_DIR=/data proofofcare
+)
 ```
+
+Open [the local console](http://localhost:8787/#/program) or run `E2E_SCREENSHOTS=0 make e2e` in another terminal. This container has no volume. Its local lists disappear when it exits.
