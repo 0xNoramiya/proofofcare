@@ -2,11 +2,13 @@
 
 A patient taps a card to sign a home visit. A smart contract on **Stellar testnet** checks the signature and pays the community health worker from a grant pool. The patient needs no phone or wallet.
 
-**[Try a visit](https://proofofcare.fly.dev/#/demo)** · [Console](https://proofofcare.fly.dev/#/enroll) · [Receipts](docs/evidence.md) · [Developer guide](docs/README.md)
+**[Try a visit](https://proofofcare.fly.dev/#/demo)** · [Watch the film](https://youtu.be/UJ5q5I1gYNE) · [Console](https://proofofcare.fly.dev/#/enroll) · [Receipts](docs/evidence.md) · [Developer guide](docs/README.md)
 
 [![Proof of Care. A visit made. A worker paid. An illustration of a patient tapping a card against a health worker’s phone. Stellar testnet prototype.](web/public/art/share.jpg)](https://proofofcare.fly.dev/#/demo)
 
 **No hardware needed for the demo.** Your browser creates a software card and sends real testnet transactions. The public console has no login.
+
+The [three-minute film](https://youtu.be/UJ5q5I1gYNE) tells a fictional, illustrated story. Its pictures, voice and music are AI-generated. Its app screens and transactions are real testnet records from 22 December 2026.
 
 ## Follow a visit
 
