@@ -229,6 +229,14 @@ async function runCaregiverFlow(browser: Browser): Promise<void> {
   } else {
     report("visit not drawn: held until the window ends", (await row.getAttribute("data-status")) === "held");
   }
+
+  await page.getByRole("link", { name: /^Outcomes/ }).click();
+  const patientRow = payoutRow(page, label);
+  await patientRow.getByRole("button", { name: /^Cured/ }).click();
+  await page.getByRole("button", { name: "Confirm outcome" }).click();
+  const bonus = patientRow.getByText(/^Bonus paid: /);
+  await bonus.waitFor({ timeout: 90_000 });
+  report("clinician attestation pays the bonus", true, (await bonus.textContent()) ?? "");
   await context.close();
 }
 

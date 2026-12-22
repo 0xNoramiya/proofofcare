@@ -1,8 +1,9 @@
 // `make setup`: fresh keys, fresh contracts, every time (testnet resets periodically).
 //
-//  1. generate admin, operator, relayer, issuer, two kaders, an auditor and a
-//     clinician; fund them with friendbot; generate the enrollment desk key
-//  2. create the kaders' TUSD trustlines (explicitly, no auto-creation)
+//  1. generate admin, operator, relayer, issuer, two kaders, an auditor, a
+//     clinician and the donor; fund them with friendbot; generate the
+//     enrollment desk key
+//  2. create the kaders' and the donor's TUSD trustlines (explicitly, no auto-creation)
 //  3. deploy the TUSD Stellar Asset Contract
 //  4. build the contracts and upload their Wasm
 //  5. deploy fx_oracle and post the USD/IDR rate
@@ -55,6 +56,7 @@ import {
   ONE_TUSD,
   ORACLE_RESOLUTION,
   POLICY,
+  PROGRAM_DAYS,
   PROGRAM_FUNDING,
   TOKEN_CODE,
   TOKEN_DECIMALS,
@@ -129,8 +131,14 @@ export async function deployContract(
   return { tx: out.hash, contractId: contractIdFromReturn(out.returnValue) };
 }
 
-/** The care_program policy in the shape its constructor takes. */
-export function policyArg(overrides: Partial<Record<keyof typeof POLICY, unknown>> = {}) {
+/**
+ * The care_program policy in the shape its constructor takes. After `endsAt`
+ * (seconds since 1970) `donor` can withdraw what the program did not spend.
+ */
+export function policyArg(
+  closing: { donor: string; endsAt: number },
+  overrides: Partial<Record<keyof typeof POLICY, unknown>> = {},
+) {
   const p = { ...POLICY, ...overrides } as typeof POLICY;
   return {
     tariff_fiat: p.tariffFiat,
@@ -143,14 +151,20 @@ export function policyArg(overrides: Partial<Record<keyof typeof POLICY, unknown
     min_visits_for_bonus: p.minVisitsForBonus,
     max_visit_payout: p.maxVisitPayout,
     max_bonus_payout: p.maxBonusPayout,
+    donor: closing.donor,
+    ends_at: BigInt(closing.endsAt),
   };
 }
+
+/** A program end date `days` from now, in seconds since 1970. */
+export const endsInDays = (days: number) => Math.floor(Date.now() / 1000) + days * 86_400;
 
 export async function runSetup(log: Log = console.log): Promise<Deployment> {
   loadEnv();
   const { rpId, origin } = settings();
   const funding = BigInt(positiveFromEnv("PROGRAM_TUSD", Number(PROGRAM_FUNDING / ONE_TUSD))) * ONE_TUSD;
   const deskLedgers = 17_280 * positiveFromEnv("DESK_DAYS", ENROLLMENT_DESK.validLedgers / 17_280);
+  const endsAt = endsInDays(positiveFromEnv("PROGRAM_DAYS", PROGRAM_DAYS));
   const server = rpcServer();
   const transactions: Record<string, string> = {};
   const record = (name: string, hash: string) => {
@@ -168,6 +182,7 @@ export async function runSetup(log: Log = console.log): Promise<Deployment> {
     kader2: Keypair.random(),
     auditor: Keypair.random(),
     clinician: Keypair.random(),
+    donor: Keypair.random(),
   };
   await Promise.all(Object.values(keys).map((k) => friendbot(server, k.publicKey())));
   for (const [role, k] of Object.entries(keys)) log(`    ${role.padEnd(9)} ${k.publicKey()}`);
@@ -178,8 +193,8 @@ export async function runSetup(log: Log = console.log): Promise<Deployment> {
 
   const asset = new Asset(TOKEN_CODE, keys.issuer.publicKey());
 
-  log(`[2/9] Creating ${TOKEN_CODE} trustlines for both kaders`);
-  for (const role of ["kader", "kader2"] as const) {
+  log(`[2/9] Creating ${TOKEN_CODE} trustlines for both kaders and the donor`);
+  for (const role of ["kader", "kader2", "donor"] as const) {
     const out = await submitOperation(server, keys[role], Operation.changeTrust({ asset }), {
       soroban: false,
     });
@@ -244,7 +259,7 @@ export async function runSetup(log: Log = console.log): Promise<Deployment> {
     token: tokenId,
     oracle: oracleId,
     rp_id_hash: Buffer.from(rpIdHash),
-    policy: policyArg(),
+    policy: policyArg({ donor: keys.donor.publicKey(), endsAt }),
   });
   record("deploy_care_program", programDeploy.tx);
   const contractId = programDeploy.contractId;
@@ -255,6 +270,7 @@ export async function runSetup(log: Log = console.log): Promise<Deployment> {
       `${POLICY.auditRateBps / 100}% audited, ${POLICY.auditWindow} s window, ${formatRupiah(POLICY.bonusFiat)} bonus`,
   );
   log(`    caps      ${formatTusd(POLICY.maxVisitPayout)} per visit, ${formatTusd(POLICY.maxBonusPayout)} per bonus`);
+  log(`    ends      ${new Date(endsAt * 1000).toISOString().slice(0, 10)}, then the donor can withdraw unspent funds`);
   const allowlist = await deployAllowlistPolicy(server, keys.admin, allowlistUpload.wasmHash);
   record("deploy_function_allowlist", allowlist.tx);
   const validUntil = (await server.getLatestLedger()).sequence + deskLedgers;
@@ -311,6 +327,7 @@ export async function runSetup(log: Log = console.log): Promise<Deployment> {
     AUDITOR_SECRET: keys.auditor.secret(),
     CLINICIAN_SECRET: keys.clinician.secret(),
     ENROLLER_SECRET: enroller.secret(),
+    DONOR_SECRET: keys.donor.secret(),
   });
   const deployment: Deployment = {
     network: "testnet",
@@ -329,6 +346,7 @@ export async function runSetup(log: Log = console.log): Promise<Deployment> {
       kader2: keys.kader2.publicKey(),
       auditor: keys.auditor.publicKey(),
       clinician: keys.clinician.publicKey(),
+      donor: keys.donor.publicKey(),
     },
     token: {
       code: TOKEN_CODE,
@@ -351,6 +369,7 @@ export async function runSetup(log: Log = console.log): Promise<Deployment> {
         minVisitsForBonus: POLICY.minVisitsForBonus,
         maxVisitPayout: POLICY.maxVisitPayout.toString(),
         maxBonusPayout: POLICY.maxBonusPayout.toString(),
+        endsAt,
       },
     },
     adminAccount: {

@@ -45,7 +45,7 @@ import {
 } from "../src/config.ts";
 import { grantAddress, grantDeposits, totalsByGrant } from "../src/grants.ts";
 import { ensureBeacon, refreshRateIfOlder } from "../src/operator.ts";
-import { POLICY, SERVICE_TB_VISIT, splitPayout } from "../src/program.ts";
+import { POLICY, PROGRAM_DAYS, SERVICE_TB_VISIT, splitPayout } from "../src/program.ts";
 import {
   careProgramClient,
   explorerContract,
@@ -57,7 +57,7 @@ import {
   tokenClient,
 } from "../src/stellar.ts";
 import { SoftwareAuthenticator, derToCompactLowS, sha256 } from "../src/webauthn.ts";
-import { buildContract, deployContract, policyArg, uploadWasm } from "./setup.ts";
+import { buildContract, deployContract, endsInDays, policyArg, uploadWasm } from "./setup.ts";
 
 const CCTP_ENV_PATH = join(ROOT, ".env.cctp");
 const RECORD_PATH = join(ROOT, "deployments", "cctp-testnet.json");
@@ -138,7 +138,8 @@ async function main(): Promise<void> {
       token: CCTP.stellar.usdc,
       oracle: deployment.fxOracle.contractId,
       rp_id_hash: Buffer.from(sha256(deployment.rpId)),
-      policy: policyArg(),
+      // These USDC programs are only for this run. The admin key stands in for the donor.
+      policy: policyArg({ donor: admin.publicKey(), endsAt: endsInDays(PROGRAM_DAYS) }),
     });
     record.program = {
       contractId: programDeploy.contractId,

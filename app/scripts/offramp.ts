@@ -27,7 +27,7 @@ import { CCTP } from "../src/cctp.ts";
 import { ROOT, WASM_PATH, keypairFromEnv, loadEnv, readDeployment } from "../src/config.ts";
 import { depositToGrant, grantAddress } from "../src/grants.ts";
 import { ensureBeacon, refreshRateIfOlder } from "../src/operator.ts";
-import { POLICY, SERVICE_TB_VISIT, splitPayout } from "../src/program.ts";
+import { POLICY, PROGRAM_DAYS, SERVICE_TB_VISIT, splitPayout } from "../src/program.ts";
 import {
   careProgramClient,
   explorerContract,
@@ -40,7 +40,7 @@ import {
   tokenClient,
 } from "../src/stellar.ts";
 import { SoftwareAuthenticator, derToCompactLowS, sha256 } from "../src/webauthn.ts";
-import { deployContract, policyArg } from "./setup.ts";
+import { deployContract, endsInDays, policyArg } from "./setup.ts";
 
 const RECORD_PATH = join(ROOT, "deployments", "offramp-testnet.json");
 const USDC = new Asset("USDC", CCTP.stellar.usdcIssuer);
@@ -78,6 +78,7 @@ async function main(): Promise<void> {
   console.log("== Proof of Care: a kader cashes out through Stellar's test anchor (SEP-24) ==");
   console.log("Simulated: the test anchor's payout to a bank is a test. No rupiah or dollars move.\n");
 
+  const donor = Keypair.random();
   console.log("[1/5] Deploying a care_program paid in Circle's testnet USDC");
   const programDeploy = await deployContract(server, admin, readFileSync(WASM_PATH), Buffer.from(deployment.careProgram.wasmHash, "hex"), {
     admin: admin.publicKey(),
@@ -85,7 +86,7 @@ async function main(): Promise<void> {
     token: CCTP.stellar.usdc,
     oracle: deployment.fxOracle.contractId,
     rp_id_hash: Buffer.from(sha256(deployment.rpId)),
-    policy: policyArg(),
+    policy: policyArg({ donor: donor.publicKey(), endsAt: endsInDays(PROGRAM_DAYS) }),
   });
   const programId = programDeploy.contractId;
   record.program = { contractId: programId, deployTx: programDeploy.tx, token: CCTP.stellar.usdc };
@@ -93,7 +94,6 @@ async function main(): Promise<void> {
   console.log(`    program   ${programId}  tx ${programDeploy.tx}`);
 
   console.log("[2/5] A donor funds grant 1 with testnet USDC bought on the testnet DEX");
-  const donor = Keypair.random();
   await friendbot(server, donor.publicKey());
   await submitOperation(server, donor, Operation.changeTrust({ asset: USDC }), { soroban: false });
   const bought = await submitOperation(

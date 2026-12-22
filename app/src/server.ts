@@ -246,7 +246,7 @@ function prune<T>(pending: Map<string, Pending<T>>): void {
 
 const ERROR_TEXT: Record<string, string> = {
   KaderNotRegistered: "This kader is not registered in the program.",
-  PatientNotEnrolled: "This card is not enrolled in the program.",
+  PatientNotEnrolled: "This card is not enrolled in the program, or was revoked.",
   NonceUsed: "This signature was already used. The contract rejects replays.",
   BadRpId: "The card signed for a different site (RP ID).",
   UserNotPresent: "The card did not report a physical tap.",
@@ -482,6 +482,8 @@ app.get("/api/config", async (c) => {
     upfrontPercent: policy.upfrontBps / 100,
     auditPercent: policy.auditRateBps / 100,
     auditWindow: policy.auditWindow,
+    donor: deployment.accounts.donor,
+    endsAt: policy.endsAt,
     priceTimestamp: price ? Number(price.timestamp) : undefined,
     feeSponsor: feeSponsor ? { name: "OpenZeppelin Relayer", account: feeSponsor.account } : undefined,
     adminAccount: {

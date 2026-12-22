@@ -39,6 +39,9 @@ export const POLICY = {
   maxBonusPayout: 100_000_000n,
 } as const;
 
+/** Days until the program ends and the donor can withdraw what is left (PROGRAM_DAYS overrides it). */
+export const PROGRAM_DAYS = 365;
+
 /** fx_oracle settings: SEP-40 with a USD base, 14 decimals like Reflector. */
 export const ORACLE_BASE = "USD";
 export const ORACLE_DECIMALS = 14;

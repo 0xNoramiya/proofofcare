@@ -11,7 +11,8 @@
 //     pass one audit with a fresh card tap, let one expire, settle the unaudited one
 //  8. clinician attests an outcome: bonus paid once
 //  9. caregiver delegation (CAP-71): a patient account pays a visit on a caregiver's
-//     card tap, refuses a stranger's card, and a caregiver's tap passes its audit
+//     card tap, refuses a stranger's card, a caregiver's tap passes its audit, and the
+//     patient's outcome pays the bonus
 // 10. per-grant deposit addresses (Protocol 30 muxed contract addresses): a donor
 //     pays two grants' W addresses; the program is credited and the token's events
 //     carry each grant ID
@@ -19,8 +20,12 @@
 //     was signed by the enrollment desk key, which is refused for anything but
 //     enroll and enroll_account, and for the default rule; a rule the holder
 //     removes stops working
-// 12. the same contract reads Reflector's testnet FX feed (EUR)
-// 13. if `make relayer` ran: a visit whose fee an OpenZeppelin Relayer pays (fee bump)
+// 12. the holder revokes a lost card, the desk enrolls a replacement under the same
+//     handle, and a removed kader can no longer be paid
+// 13. the donor cannot withdraw before the program's end date; from a program that
+//     has ended, the unspent funds go back to the donor
+// 14. the same contract reads Reflector's testnet FX feed (EUR)
+// 15. if `make relayer` ran: a visit whose fee an OpenZeppelin Relayer pays (fee bump)
 // Exits non-zero if any expectation failed.
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -187,7 +192,7 @@ async function main(): Promise<void> {
   };
 
   // ------------------------------------------------------------ rupiah tariff
-  console.log("\n[demo 1/11] Rupiah tariff, converted by the fx_oracle");
+  console.log("\n[demo 1/13] Rupiah tariff, converted by the fx_oracle");
   const rate = deployment.fxOracle.rate;
   const price = BigInt(rate.price);
   const quote = (await relayProgram.quote()).result.unwrap();
@@ -215,12 +220,12 @@ async function main(): Promise<void> {
   console.log(`    operator restores 1 USD = ${rate.usdIdr} IDR  tx ${restoredRateTx}`);
 
   // --------------------------------------------------------- enroll and swap
-  console.log("\n[demo 2/11] Enrolling a software-authenticator patient card");
+  console.log("\n[demo 2/13] Enrolling a software-authenticator patient card");
   const a = await enroll();
   console.log(`    patient  ${toHex(a.patient)} (random pseudonymous handle)`);
   console.log(`    tx ${a.tx}`);
 
-  console.log("\n[demo 3/11] Swapping in the second registered kader after the card signed");
+  console.log("\n[demo 3/13] Swapping in the second registered kader after the card signed");
   const signedForKader = await signVisit(a, await newVisit(a.patient));
   const swapped = await relayProgram.record_visit({
     ...signedForKader,
@@ -231,7 +236,7 @@ async function main(): Promise<void> {
   expectThat("second kader received nothing", (await balanceOf(kader2)) === 0n, formatTusd(await balanceOf(kader2)));
 
   // -------------------------------------------------------------- visit, split
-  console.log("\n[demo 4/11] Visit: challenge with today's beacon, card signs, relayer submits");
+  console.log("\n[demo 4/13] Visit: challenge with today's beacon, card signs, relayer submits");
   const payload = await signVisit(a, await newVisit(a.patient));
   const before = await balanceOf(kader);
   const reservedBefore = (await relayProgram.reserved()).result;
@@ -261,7 +266,7 @@ async function main(): Promise<void> {
   );
 
   // ------------------------------------------------------------------ replay
-  console.log("\n[demo 5/11] Replaying the same signed payload");
+  console.log("\n[demo 5/13] Replaying the same signed payload");
   const replay = await relayProgram.record_visit(payload);
   const replayError = simulationError(replay, spec);
   expectThat("replay is rejected in simulation", replayError?.name === "NonceUsed", errText(replayError));
@@ -283,7 +288,7 @@ async function main(): Promise<void> {
   expectThat("kader was paid only once", (await balanceOf(kader)) === after, formatTusd(await balanceOf(kader)));
 
   // ------------------------------------------------------ beacon, daily limit
-  console.log("\n[demo 6/11] Daily beacon and one paid visit per patient per day");
+  console.log("\n[demo 6/13] Daily beacon and one paid visit per patient per day");
   const b = await enroll();
   const madeUp = await signVisit(b, { ...(await newVisit(b.patient)), beacon: randomBytes(32) });
   const beaconError = simulationError(await relayProgram.record_visit(madeUp), spec);
@@ -301,7 +306,7 @@ async function main(): Promise<void> {
   );
 
   // ------------------------------------------------------------ audit lottery
-  console.log("\n[demo 7/11] Audit lottery, possession check and settlement");
+  console.log("\n[demo 7/13] Audit lottery, possession check and settlement");
   const draws: Array<{ card: Card; nonce: Buffer; held: bigint; tx: string; audit: boolean }> = [
     { card: a, nonce: payload.visit.nonce, held: paidVisit.held, tx: paid.hash, audit: drawnA },
   ];
@@ -389,7 +394,7 @@ async function main(): Promise<void> {
   }
 
   // ------------------------------------------------------------ outcome bonus
-  console.log("\n[demo 8/11] Clinician attests a treatment outcome");
+  console.log("\n[demo 8/13] Clinician attests a treatment outcome");
   const expectedBonus = fiatToToken(POLICY.bonusFiat, price);
   const kaderBeforeBonus = await balanceOf(kader);
   const bonus = await signAndSubmit(
@@ -428,7 +433,7 @@ async function main(): Promise<void> {
   );
 
   // ---------------------------------------------------- caregiver delegation
-  console.log("\n[demo 9/11] Caregiver delegation: a patient account authorizes through a caregiver's card");
+  console.log("\n[demo 9/13] Caregiver delegation: a patient account authorizes through a caregiver's card");
   const rpIdHash = createHash("sha256").update(rpId).digest();
   const auditorKeys = keypairFromEnv("AUDITOR_SECRET");
   const patientAccountSpec = contract.Spec.fromWasm(readFileSync(PATIENT_ACCOUNT_WASM_PATH));
@@ -561,17 +566,26 @@ async function main(): Promise<void> {
     );
   }
 
+  const kaderBeforeDelegatedBonus = await balanceOf(kader);
+  const delegatedBonus = await signAndSubmit(
+    await clinicianProgram.attest_outcome({ clinician: clinicianId, patient: d.handle, kader, outcome: OUTCOME_CURED }),
+    spec,
+  );
+  console.log(`    outcome tx ${delegatedBonus.hash}`);
+  const delegatedBonusPaid = (await balanceOf(kader)) - kaderBeforeDelegatedBonus;
+  expectThat(
+    "a patient enrolled through a caregiver earns the kader the outcome bonus too",
+    delegatedBonusPaid === expectedBonus,
+    `+${formatTusd(delegatedBonusPaid)}`,
+  );
+
   // ------------------------------------------------- per-grant deposit addresses
-  console.log("\n[demo 10/11] Per-grant deposit addresses: the program's address with a grant ID (W...)");
-  const donor = Keypair.random();
-  await friendbot(server, donor.publicKey());
-  await submitOperation(server, donor, Operation.changeTrust({ asset: new Asset(deployment.token.code, deployment.token.issuer) }), {
-    soroban: false,
-  });
+  console.log("\n[demo 10/13] Per-grant deposit addresses: the program's address with a grant ID (W...)");
+  const donor = keypairFromEnv("DONOR_SECRET");
   const issuerToken = await tokenClient(deployment.token.contractId, keypairFromEnv("ISSUER_SECRET"));
-  const donorFunding = 100_000_000n;
+  const donorFunding = 150_000_000n;
   await signAndSubmit(await issuerToken.mint({ to: donor.publicKey(), amount: donorFunding }));
-  console.log(`    donor     ${donor.publicKey()} (throwaway, holds ${formatTusd(donorFunding)})`);
+  console.log(`    donor     ${donor.publicKey()} (holds ${formatTusd(donorFunding)})`);
   const grants = [
     { id: 1n, amount: 60_000_000n },
     { id: 2n, amount: 40_000_000n },
@@ -589,7 +603,7 @@ async function main(): Promise<void> {
   const programAfter = await balanceOf(programId);
   expectThat(
     "a deposit to a grant's address credits the program itself",
-    programAfter - programBefore === donorFunding,
+    programAfter - programBefore === grants.reduce((sum, g) => sum + g.amount, 0n),
     `program +${formatTusd(programAfter - programBefore)}`,
   );
   const deposits = await grantDeposits(server, deployment.token.contractId, programId, firstLedger);
@@ -601,7 +615,7 @@ async function main(): Promise<void> {
   );
 
   // ------------------------------------------- admin smart account, context rules
-  console.log("\n[demo 11/11] The program's admin: an OpenZeppelin smart account with context rules");
+  console.log("\n[demo 11/13] The program's admin: an OpenZeppelin smart account with context rules");
   const desking = adminAccount.enrollmentDesk;
   console.log(`    admin     ${adminAccount.contractId} (Smart Account Kit's build ${adminAccount.wasmHash.slice(0, 8)}…)`);
   console.log(`    rule 0    default: the admin key ${adminAccount.holder}`);
@@ -679,18 +693,89 @@ async function main(): Promise<void> {
     `enrolled, then ${errText(removedRuleError)}`,
   );
 
+  // ------------------------------------------------- lost cards, departed staff
+  console.log("\n[demo 12/13] A lost card is revoked and replaced; a kader leaves the program");
+  // The program of step 13 ends a minute from now, while this step runs.
+  const endingAt = Math.floor(Date.now() / 1000) + 60;
+  const programWasm = readFileSync(WASM_PATH);
+  const programWasmHash = Buffer.from(deployment.careProgram.wasmHash, "hex");
+  const ending = await deployContract(server, admin, programWasm, programWasmHash, {
+    admin: admin.publicKey(),
+    operator: admin.publicKey(),
+    token: deployment.token.contractId,
+    oracle: deployment.fxOracle.contractId,
+    rp_id_hash: Buffer.from(deployment.careProgram.rpIdHash, "hex"),
+    policy: policyArg({ donor: donor.publicKey(), endsAt: endingAt }),
+  });
+  const asHolder = (method: string, args: Record<string, unknown>) => asAdmin([holder], DEFAULT_RULE, method, args);
+  const lost = await enroll();
+  const lostVisit = await signVisit(lost, await newVisit(lost.patient));
+  const revoke = await asHolder("revoke_patient", { patient: lost.patient });
+  console.log(`    card revoked by the admin key  tx ${revoke.hash}`);
+  const lostError = simulationError(await relayProgram.record_visit(lostVisit), spec);
+  expectThat("a revoked card can no longer sign a visit", lostError?.name === "PatientNotEnrolled", errText(lostError));
+  const replacement: Card = { patient: lost.patient, card: new SoftwareAuthenticator() };
+  const replaced = await atDesk("enroll", enrollArgs(replacement.patient, replacement.card));
+  console.log(`    replacement enrolled under the same handle  tx ${replaced.hash}`);
+  const beforeReplacement = await balanceOf(kader);
+  const replacementVisit = await signAndSubmit(
+    await relayProgram.record_visit(await signVisit(replacement, await newVisit(replacement.patient))),
+    spec,
+  );
+  console.log(`    tx ${replacementVisit.hash}`);
+  const replacementPaid = (await balanceOf(kader)) - beforeReplacement;
+  expectThat("the replacement card pays the visit", replacementPaid === expectedUpfront, `+${formatTusd(replacementPaid)}`);
+  const joined = await asHolder("register_kader", { kader: newKader });
+  const left = await asHolder("remove_kader", { kader: newKader });
+  console.log(`    kader registered  tx ${joined.hash}`);
+  console.log(`    kader removed     tx ${left.hash}`);
+  const leftError = simulationError(
+    await relayProgram.record_visit(await signVisit(replacement, await newVisit(replacement.patient, newKader))),
+    spec,
+  );
+  expectThat("a removed kader can no longer be paid", leftError?.name === "KaderNotRegistered", errText(leftError));
+
+  // ------------------------------------------------------------- unspent funds
+  console.log("\n[demo 13/13] Unspent funds go back to the donor after the program's end date");
+  const tooEarly = simulationError(await (await careProgramClient(programId, donor)).withdraw_unspent(), spec);
+  expectThat(
+    "the donor cannot withdraw before the end date",
+    tooEarly?.name === "ProgramNotEnded",
+    `${errText(tooEarly)}, ends ${new Date(deployment.careProgram.policy.endsAt * 1000).toISOString().slice(0, 10)}`,
+  );
+  const leftover = 50_000_000n;
+  console.log(`    program   ${ending.contractId} (ends ${new Date(endingAt * 1000).toISOString()})  tx ${ending.tx}`);
+  const funded = await depositToGrant(server, donor, deployment.token.contractId, grantAddress(ending.contractId, 1n), leftover);
+  console.log(`    donor deposits ${formatTusd(leftover)}  tx ${funded.hash}`);
+  const endedProgram = await careProgramClient(ending.contractId, donor);
+  for (const giveUp = Date.now() + 180_000; ; await sleep(5_000)) {
+    if (simulationError(await endedProgram.withdraw_unspent(), spec)?.name !== "ProgramNotEnded") break;
+    if (Date.now() > giveUp) throw new Error("the program did not end in time");
+  }
+  const donorBefore = await balanceOf(donor.publicKey());
+  const withdrawn = await signAndSubmit(await endedProgram.withdraw_unspent(), spec);
+  console.log(`    withdrawn by the donor  tx ${withdrawn.hash}`);
+  const returned = (await balanceOf(donor.publicKey())) - donorBefore;
+  expectThat(
+    "after the end date the donor withdraws what was not spent",
+    returned === leftover && (await balanceOf(ending.contractId)) === 0n,
+    `donor +${formatTusd(returned)}`,
+  );
+
   // ---------------------------------------------------- Reflector compatibility
   console.log("\n[extra] The same contract reading Reflector's testnet FX feed (SEP-40)");
   let reflector: DemoRecord["reflector"];
   try {
-    const wasm = readFileSync(WASM_PATH);
-    const deployed = await deployContract(server, admin, wasm, Buffer.from(deployment.careProgram.wasmHash, "hex"), {
+    const deployed = await deployContract(server, admin, programWasm, programWasmHash, {
       admin: admin.publicKey(),
       operator: admin.publicKey(),
       token: deployment.token.contractId,
       oracle: REFLECTOR_FX_TESTNET,
       rp_id_hash: Buffer.from(deployment.careProgram.rpIdHash, "hex"),
-      policy: policyArg({ fiat: "EUR", tariffFiat: 3n, bonusFiat: 0n, maxPriceAge: 900 }),
+      policy: policyArg(
+        { donor: donor.publicKey(), endsAt: deployment.careProgram.policy.endsAt },
+        { fiat: "EUR", tariffFiat: 3n, bonusFiat: 0n, maxPriceAge: 900 },
+      ),
     });
     console.log(`    program  ${deployed.contractId} (oracle ${REFLECTOR_FX_TESTNET}, tariff 3 EUR)`);
     console.log(`    tx ${deployed.tx}`);
@@ -801,6 +886,26 @@ async function main(): Promise<void> {
       replayError: delegatedReplayError?.name ?? "none",
       draws: delegatedDraws.map((x) => ({ visitTx: x.tx, audit: x.audit })),
       ...(delegatedAuditTx ? { auditPassedTx: delegatedAuditTx } : {}),
+      bonusTx: delegatedBonus.hash,
+    },
+    revocation: {
+      enrollTx: lost.tx,
+      revokeTx: revoke.hash,
+      lostCardError: lostError?.name ?? "none",
+      replacementTx: replaced.hash,
+      replacementVisitTx: replacementVisit.hash,
+      registerKaderTx: joined.hash,
+      removeKaderTx: left.hash,
+      removedKaderError: leftError?.name ?? "none",
+    },
+    unspent: {
+      beforeEndError: tooEarly?.name ?? "none",
+      programId: ending.contractId,
+      deployTx: ending.tx,
+      fundTx: funded.hash,
+      endsAt: endingAt,
+      withdrawTx: withdrawn.hash,
+      amount: returned.toString(),
     },
     ...(sponsored ? { sponsored } : {}),
     grants: grants.map((g, i) => ({ id: g.id.toString(), address: g.address, amount: g.amount.toString(), depositTx: depositTxs[i] ?? "" })),
@@ -833,6 +938,8 @@ async function main(): Promise<void> {
   if (auditPassedTx) console.log(`  audit passed  ${explorerTx(auditPassedTx)}`);
   console.log(`  bonus         ${explorerTx(bonus.hash)}`);
   console.log(`  caregiver tap ${explorerTx(delegated.hash)}`);
+  console.log(`  card revoked  ${explorerTx(revoke.hash)}`);
+  console.log(`  funds back    ${explorerTx(withdrawn.hash)}`);
   console.log("  Public values written to deployments/testnet.json; secrets to .env.");
   console.log(`\n${failed.length === 0 ? "DEMO PASSED" : `DEMO FAILED (${failed.length} check(s))`}`);
   if (failed.length > 0) process.exitCode = 1;

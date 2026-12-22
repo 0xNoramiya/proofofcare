@@ -19,6 +19,9 @@ export interface AppConfig {
   upfrontPercent: number;
   auditPercent: number;
   auditWindow: number;
+  /** May withdraw what is unspent after `endsAt` (seconds since 1970). */
+  donor: string;
+  endsAt: number;
   priceTimestamp?: number;
   /** Set when an OpenZeppelin Relayer pays the fees (fee bump). */
   feeSponsor?: { name: string; account: string };

@@ -8,6 +8,7 @@
     "check": "tsx scripts/check.ts",
     "setup": "tsx scripts/setup.ts",
     "demo": "tsx scripts/demo.ts",
+    "admin": "tsx scripts/admin.ts",
     "relayer": "tsx scripts/relayer.ts",
     "cctp": "tsx scripts/cctp.ts",
     "offramp": "tsx scripts/offramp.ts",

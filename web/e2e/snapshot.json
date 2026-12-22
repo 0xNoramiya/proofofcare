@@ -18,6 +18,8 @@
     "upfrontPercent": 70,
     "auditPercent": 50,
     "auditWindow": 120,
+    "donor": "GD3QDHDWZ4NPHWUNFD2NXA7N2P7LZHSLVKBUHOEO53LTDAPRAIB2RCIM",
+    "endsAt": 1829415600,
     "adminAccount": {
       "contractId": "CBRS4IZQVEBFJDF5LO26NEZX7F6KFYJBU4VGF3A553XP2IYRUMK655X7",
       "deskRule": 1,

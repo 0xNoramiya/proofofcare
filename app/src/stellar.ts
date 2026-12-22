@@ -273,6 +273,8 @@ export interface Policy {
   min_visits_for_bonus: number;
   max_visit_payout: bigint;
   max_bonus_payout: bigint;
+  donor: string;
+  ends_at: bigint;
 }
 
 export interface ProgramConfig {
@@ -320,6 +322,11 @@ export interface CareProgram {
   register_clinician(args: { clinician: string }, opts?: Opts): Call<null>;
   enroll(args: { patient: Buffer; pubkey: Buffer; cred_id: Buffer }, opts?: Opts): Call<contract.Result<void>>;
   enroll_account(args: { patient: Buffer; account: string }, opts?: Opts): Call<contract.Result<void>>;
+  remove_kader(args: { kader: string }, opts?: Opts): Call<contract.Result<void>>;
+  remove_auditor(args: { auditor: string }, opts?: Opts): Call<contract.Result<void>>;
+  remove_clinician(args: { clinician: string }, opts?: Opts): Call<contract.Result<void>>;
+  revoke_patient(args: { patient: Buffer }, opts?: Opts): Call<contract.Result<void>>;
+  withdraw_unspent(opts?: Opts): Call<contract.Result<bigint>>;
   patient_account(args: { patient: Buffer }, opts?: Opts): Call<string | undefined>;
   post_beacon(args: { value: Buffer }, opts?: Opts): Call<contract.Result<bigint>>;
   challenge(args: { visit: Visit }, opts?: Opts): Call<Buffer>;

@@ -22,6 +22,7 @@
     "test": "npm run test:contract && npm run typecheck && npm run test:ts",
     "setup": "npm run setup -w app",
     "demo": "npm run demo -w app",
+    "admin": "npm run admin -w app --",
     "relayer": "npm run relayer -w app",
     "cctp": "npm run cctp -w app",
     "offramp": "npm run offramp -w app",

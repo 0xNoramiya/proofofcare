@@ -41,6 +41,7 @@ export const SECRET_NAMES = [
   "AUDITOR_SECRET",
   "CLINICIAN_SECRET",
   "ENROLLER_SECRET",
+  "DONOR_SECRET",
 ] as const;
 export type SecretName = (typeof SECRET_NAMES)[number];
 
@@ -119,6 +120,8 @@ export interface Deployment {
     kader2: string;
     auditor: string;
     clinician: string;
+    /** May withdraw unspent funds after `careProgram.policy.endsAt`. */
+    donor: string;
   };
   token: {
     code: string;
@@ -141,6 +144,8 @@ export interface Deployment {
       minVisitsForBonus: number;
       maxVisitPayout: string;
       maxBonusPayout: string;
+      /** The program's end date, in seconds since 1970. */
+      endsAt: number;
     };
   };
   /**
@@ -223,7 +228,21 @@ export interface DemoRecord {
     replayError: string;
     draws: Array<{ visitTx: string; audit: boolean }>;
     auditPassedTx?: string;
+    bonusTx: string;
   };
+  /** A lost card revoked and replaced under the same handle, and a kader removed. */
+  revocation?: {
+    enrollTx: string;
+    revokeTx: string;
+    lostCardError: string;
+    replacementTx: string;
+    replacementVisitTx: string;
+    registerKaderTx: string;
+    removeKaderTx: string;
+    removedKaderError: string;
+  };
+  /** A program that ended within the run: the donor withdraws what is left. */
+  unspent?: { beforeEndError: string; programId: string; deployTx: string; fundTx: string; endsAt: number; withdrawTx: string; amount: string };
   /** A visit whose fee the OpenZeppelin Relayer paid with a fee bump. */
   sponsored?: { visitTx: string; relayerAccount: string; source: string; feeStroops: string };
   /** The admin smart account's rules: refusals for the desk key, and a rule added, used and removed. */
@@ -236,7 +255,7 @@ export interface DemoRecord {
     removeRuleTx: string;
     removedRuleError: string;
   };
-  /** Deposits by a throwaway donor to grant deposit addresses (muxed contract addresses). */
+  /** Deposits by the donor to grant deposit addresses (muxed contract addresses). */
   grants?: Array<{ id: string; address: string; amount: string; depositTx: string }>;
 }
 

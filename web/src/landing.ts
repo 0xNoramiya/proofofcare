@@ -74,8 +74,8 @@ function questions(t: Translator) {
     [
       t("Can a donor trace a grant?", "Bisakah donatur melacak dana hibah?"),
       t(
-        "Each grant has a deposit address and public transfer records. All deposits share one pool, so a specific payment cannot be attributed to an individual donor. Unspent funds currently stay in the program.",
-        "Setiap hibah memiliki alamat setoran dan riwayat transfer publik. Dana digabungkan sehingga pembayaran tertentu tidak dapat dikaitkan dengan satu donatur. Sisa dana saat ini tetap di program.",
+        "Each grant has a deposit address and public transfer records. All deposits share one pool, so a specific payment cannot be attributed to an individual donor. After the program’s end date, the donor account set at deployment can withdraw unspent funds.",
+        "Setiap hibah memiliki alamat setoran dan riwayat transfer publik. Dana digabungkan sehingga pembayaran tertentu tidak dapat dikaitkan dengan satu donatur. Setelah program berakhir, akun donatur yang ditetapkan sejak awal dapat menarik sisa dana.",
       ),
     ],
     [
@@ -95,8 +95,8 @@ function questions(t: Translator) {
     [
       t("Is this ready for a field program?", "Apakah ini sudah siap digunakan di lapangan?"),
       t(
-        "This is a prototype on Stellar testnet, paying in a test token called TUSD. A USB key has signed visits on a desktop and on an Android phone. A physical NFC card, role separation, lost-card revocation, a licensed rupiah payout partner and a field pilot are still ahead.",
-        "Ini masih prototipe di Stellar testnet dengan token uji bernama TUSD. Kunci USB sudah diuji di desktop dan ponsel Android. Uji kartu NFC fisik, pemisahan peran, pencabutan kartu hilang, mitra penyaluran rupiah berizin, serta uji lapangan masih diperlukan.",
+        "This is a prototype on Stellar testnet, paying in a test token called TUSD. A USB key has signed visits on a desktop and on an Android phone. A physical NFC card, role separation, a licensed rupiah payout partner and a field pilot are still ahead.",
+        "Ini masih prototipe di Stellar testnet dengan token uji bernama TUSD. Kunci USB sudah diuji di desktop dan ponsel Android. Uji kartu NFC fisik, pemisahan peran, mitra penyaluran rupiah berizin, serta uji lapangan masih diperlukan.",
       ),
     ],
   ];

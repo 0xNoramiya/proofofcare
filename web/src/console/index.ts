@@ -166,6 +166,7 @@ function program(ctx: Context) {
       [t("Audit probability", "Peluang audit"), cfg.auditPercent + "%"],
       [t("Review window", "Waktu audit"), cfg.auditWindow + " s"],
       [t("Outcome bonus", "Bonus hasil"), cfg.bonusDisplay],
+      [t("Program ends", "Program berakhir"), new Date(cfg.endsAt * 1000).toLocaleDateString()],
       [
         t("Rate as of", "Kurs per"),
         cfg.priceTimestamp
@@ -177,6 +178,12 @@ function program(ctx: Context) {
       t(
         "The tariff is set in rupiah and paid in TUSD, a test token.",
         "Tarif ditetapkan dalam rupiah dan dibayar dengan TUSD, token uji.",
+      ),
+    ),
+    hint(
+      t(
+        "After the end date the donor can withdraw funds that are not held for a visit.",
+        "Setelah tanggal berakhir, donatur dapat menarik dana yang tidak ditahan untuk kunjungan.",
       ),
     ),
   );
@@ -214,6 +221,7 @@ function accountRows(cfg: AppConfig, t: Context["t"], link: (id: string, kind?: 
     ["Kader", link(cfg.kader)],
     ["Auditor", link(cfg.auditor)],
     [t("Clinician", "Tenaga medis"), link(cfg.clinician)],
+    [t("Donor", "Donatur"), link(cfg.donor)],
     ["RP ID", cfg.rpId],
   ];
   if (cfg.feeSponsor) rows.push([cfg.feeSponsor.name, link(cfg.feeSponsor.account)]);
