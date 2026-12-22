@@ -22,8 +22,32 @@ export const explorerTx = (hash: string) => `${TESTNET.explorer}/tx/${hash}`;
 export const explorerContract = (id: string) => `${TESTNET.explorer}/contract/${id}`;
 export const explorerAccount = (id: string) => `${TESTNET.explorer}/account/${id}`;
 
+/** Waits between tries when the RPC is too busy to simulate. */
+const BUSY_WAITS_MS = [500, 1000, 2000, 4000];
+
+/**
+ * Repeats a simulation the public RPC turned away because its queue was full
+ * ("preflight queue full; retry later"). A simulation sends nothing, so asking
+ * again is safe. Every other error passes through.
+ */
+export async function retryWhenBusy<T>(ask: () => Promise<T>, waits: readonly number[] = BUSY_WAITS_MS): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await ask();
+    } catch (err) {
+      const message = (err as { message?: unknown } | undefined)?.message;
+      const wait = waits[attempt];
+      if (wait === undefined || typeof message !== "string" || !message.includes("queue full")) throw err;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+}
+
 export function rpcServer(): rpc.Server {
-  return new rpc.Server(TESTNET.rpcUrl);
+  const server = new rpc.Server(TESTNET.rpcUrl);
+  const simulate = server.simulateTransaction.bind(server);
+  server.simulateTransaction = (...args) => retryWhenBusy(() => simulate(...args));
+  return server;
 }
 
 // ------------------------------------------------------------------- errors
@@ -373,6 +397,7 @@ function clientOptions(contractId: string, signer?: Keypair): contract.ClientOpt
   return {
     contractId,
     rpcUrl: TESTNET.rpcUrl,
+    server: rpcServer(),
     networkPassphrase: TESTNET.networkPassphrase,
     ...(signer
       ? {
