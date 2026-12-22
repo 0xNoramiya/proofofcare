@@ -2,6 +2,8 @@
 
 **No tap, no pay.** A community health worker (kader) is paid from a donor-funded Stellar contract only when the patient taps their own FIDO2 NFC card, or touches a USB security key, and its WebAuthn signature is verified on-chain. The tariff is set in rupiah and converted at an on-chain price. Part of each payment waits for a randomly drawn audit, and a clinician-attested treatment outcome pays a bonus.
 
+**Try it:** [proofofcare.fly.dev](https://proofofcare.fly.dev) has a guided demo and a sample app that need no equipment, and the [live console](https://proofofcare.fly.dev/#/visit), which records visits on Stellar testnet with a USB security key.
+
 ## The problem, and who it is for
 
 Results-based health programs pay for reported activity, and reports are hard to check.
@@ -93,7 +95,7 @@ Screenshots from `make e2e`: the real web app on a Pixel 7 viewport, with Chrome
 | NFC card on a real phone | **Not tested on hardware.** No NFC card was available. NFC is covered only by Chrome's virtual NFC authenticator in `make e2e` |
 | USB security key (YubiKey) in a desktop browser | **Real, on the current contract**, hashes below. A YubiKey over USB, in Chrome on Windows, enrolled and signed a visit that paid the kader on testnet, and the replay failed on-chain. A second tap of the key for an audit is pending |
 | YubiKey over USB-C on an Android phone | **Planned.** Checklist in [docs/hardware-run.md](docs/hardware-run.md) |
-| Console and relayer server | **Real code**, local development server without login (binds to 127.0.0.1) |
+| Console and relayer server | **Real code**, a server without login. It binds to 127.0.0.1 unless hosted, and limits requests on a public address ([docs/deploy.md](docs/deploy.md)) |
 | Patients | **Fictional** labels ("Patient A") and random handles |
 | Everything in "Designed, not built" | **Designed only.** No code in this repo |
 
@@ -137,7 +139,7 @@ It prints transaction hashes and explorer links, writes `deployments/testnet.jso
 ### Tests (no network)
 
 ```bash
-make test       # contract tests (50 care_program, 5 card_account, 5 patient_account, 4 grant_receiver, 6 function_allowlist, 8 care_batch, 2 fx_oracle, 1 webauthn), 8 tests of the batch statement, TypeScript typecheck, 31 vitest tests
+make test       # contract tests (50 care_program, 5 card_account, 5 patient_account, 4 grant_receiver, 6 function_allowlist, 8 care_batch, 2 fx_oracle, 1 webauthn), 8 tests of the batch statement, TypeScript typecheck, 35 vitest tests
 make lint       # cargo fmt --check, clippy -D warnings
 ```
 
@@ -152,7 +154,7 @@ make offramp    # optional: a kader cashes out a USDC visit payment at Stellar's
 make zk         # optional: privacy mode, a batch of visits paid against one RISC Zero proof (about 20 minutes, needs make setup)
 ```
 
-Plug a USB security key into the same computer, open `http://localhost:8787` in Chrome or Edge, enroll the key, then record a visit. The Payouts tab runs audits and settlements, and the Outcomes tab attests outcomes. On an Android phone with the key in its USB-C port, forward the port over wireless debugging first (`adb reverse tcp:8787 tcp:8787`). Full checklists: [docs/hardware-run.md](docs/hardware-run.md). Check without hardware: keep `make dev` running and run `make e2e`.
+Plug a USB security key into the same computer, open `http://localhost:8787/#/visit` in Chrome or Edge, enroll the key, then record a visit. The Payouts tab runs audits and settlements, and the Outcomes tab attests outcomes. On an Android phone with the key in its USB-C port, forward the port over wireless debugging first (`adb reverse tcp:8787 tcp:8787`). Full checklists: [docs/hardware-run.md](docs/hardware-run.md). Check without hardware: keep `make dev` running and run `make e2e`. Hosting the console on a public address: [docs/deploy.md](docs/deploy.md).
 
 ## Deployment on testnet
 
@@ -229,6 +231,10 @@ Network fees charged on this deployment, paid by the relayer, the OpenZeppelin R
 | `add_context_rule` with the `function_allowlist` policy | 5,470,234 | 0.547 |
 | TUSD transfer to a grant's deposit address | 6,718 | 0.001 |
 | Fee bump of a paid visit, paid by the OpenZeppelin Relayer | 3,091,504 | 0.309 |
+
+### Hosted console
+
+[proofofcare.fly.dev](https://proofofcare.fly.dev/#/visit) runs this repository's server on Fly. Cards are bound to the site's host name, so it has its own contracts and records: `care_program` [`CCOEMEXEAZQ3OVSQF7VZUIOYEK5YOGQEJIMFNUROZ24BBPJIBZGTBIMD`](https://stellar.expert/explorer/testnet/contract/CCOEMEXEAZQ3OVSQF7VZUIOYEK5YOGQEJIMFNUROZ24BBPJIBZGTBIMD), with the same policy and Wasm as above, and the values in [deployments/hosted.json](deployments/hosted.json). It has no login, anyone can play every role, and it limits requests. Its relayer account pays the fees directly, without the OpenZeppelin Relayer. How it is set up: [docs/deploy.md](docs/deploy.md).
 
 ### Kader cash-out at the test anchor
 
@@ -400,7 +406,8 @@ Conversations with a TB program holder, TB kader and puskesmas TB staff. Roles o
 | `deployments/cctp-testnet.json` | Public IDs and hashes of the latest `make cctp` run (no secrets) |
 | `deployments/offramp-testnet.json` | Public IDs, hashes and the anchor's transaction ID of the latest `make offramp` run (no secrets, no anchor token) |
 | `deployments/zk-testnet.json` | Public IDs, hashes and the proof of the latest `make zk` run (no secrets, no card keys or salts) |
-| `docs/` | Hardware run checklist, security notes, screenshots |
+| `docs/` | Hardware run checklist, hosting, security notes, screenshots |
+| `Dockerfile`, `fly.toml` | The console on a public address |
 
 ## Builder
 

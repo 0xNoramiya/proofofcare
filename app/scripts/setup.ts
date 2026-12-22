@@ -8,22 +8,27 @@
 //  5. deploy fx_oracle and post the USD/IDR rate
 //  6. deploy the program's admin smart account, care_program with its policy,
 //     and the account's enrollment desk rule
-//  7. mint 1000 TUSD to the program contract
+//  7. mint 1000 TUSD to the program contract (PROGRAM_TUSD overrides the amount)
 //  8. register both kaders, the auditor and the clinician; post today's beacon
-//  9. write .env (secrets) and deployments/testnet.json (public values)
+//  9. write .env (secrets) and deployments/testnet.json (public values), or
+//     .env.hosted and deployments/hosted.json with DEPLOYMENT=hosted
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Address, Asset, Keypair, Operation, contract, rpc } from "@stellar/stellar-sdk";
 import {
   ALLOWLIST_WASM_PATH,
   CARD_ACCOUNT_WASM_PATH,
+  DEPLOYMENT_PATH,
+  ENV_PATH,
   ORACLE_WASM_PATH,
   PATIENT_ACCOUNT_WASM_PATH,
   ROOT,
   WASM_PATH,
   loadEnv,
+  positiveFromEnv,
   settings,
   writeDeployment,
   writeSecrets,
@@ -47,6 +52,7 @@ import { currentRate, ensureBeacon, postRate } from "../src/operator.ts";
 import {
   ORACLE_BASE,
   ORACLE_DECIMALS,
+  ONE_TUSD,
   ORACLE_RESOLUTION,
   POLICY,
   PROGRAM_FUNDING,
@@ -66,7 +72,7 @@ import {
 } from "../src/smartaccount.ts";
 import { sha256, toHex } from "../src/webauthn.ts";
 
-/** What the enrollment desk key may call on the program, and for how long. */
+/** What the enrollment desk key may call on the program, and for how long (DESK_DAYS overrides the 30 days). */
 export const ENROLLMENT_DESK = {
   name: "Enrollment desk",
   functions: ["enroll", "enroll_account"],
@@ -143,6 +149,8 @@ export function policyArg(overrides: Partial<Record<keyof typeof POLICY, unknown
 export async function runSetup(log: Log = console.log): Promise<Deployment> {
   loadEnv();
   const { rpId, origin } = settings();
+  const funding = BigInt(positiveFromEnv("PROGRAM_TUSD", Number(PROGRAM_FUNDING / ONE_TUSD))) * ONE_TUSD;
+  const deskLedgers = 17_280 * positiveFromEnv("DESK_DAYS", ENROLLMENT_DESK.validLedgers / 17_280);
   const server = rpcServer();
   const transactions: Record<string, string> = {};
   const record = (name: string, hash: string) => {
@@ -249,7 +257,7 @@ export async function runSetup(log: Log = console.log): Promise<Deployment> {
   log(`    caps      ${formatTusd(POLICY.maxVisitPayout)} per visit, ${formatTusd(POLICY.maxBonusPayout)} per bonus`);
   const allowlist = await deployAllowlistPolicy(server, keys.admin, allowlistUpload.wasmHash);
   record("deploy_function_allowlist", allowlist.tx);
-  const validUntil = (await server.getLatestLedger()).sequence + ENROLLMENT_DESK.validLedgers;
+  const validUntil = (await server.getLatestLedger()).sequence + deskLedgers;
   const deskRule = await addAllowlistRule(
     server,
     keys.admin,
@@ -264,9 +272,9 @@ export async function runSetup(log: Log = console.log): Promise<Deployment> {
       `until ledger ${validUntil} (function_allowlist ${allowlist.contractId})`,
   );
 
-  log(`[7/9] Minting ${formatTusd(PROGRAM_FUNDING)} to the program`);
+  log(`[7/9] Minting ${formatTusd(funding)} to the program`);
   const issuerToken = await tokenClient(tokenId, keys.issuer);
-  const mint = await signAndSubmit(await issuerToken.mint({ to: contractId, amount: PROGRAM_FUNDING }));
+  const mint = await signAndSubmit(await issuerToken.mint({ to: contractId, amount: funding }));
   record("fund_program", mint.hash);
 
   log("[8/9] Registering kaders, auditor and clinician; posting today's beacon");
@@ -292,7 +300,7 @@ export async function runSetup(log: Log = console.log): Promise<Deployment> {
   const quote = (await program.quote()).result.unwrap();
   log(`    quote     ${formatRupiah(POLICY.tariffFiat)} = ${formatTusd(quote)} at today's rate`);
 
-  log("[9/9] Writing .env (secrets) and deployments/testnet.json (public)");
+  log(`[9/9] Writing ${relative(ROOT, ENV_PATH)} (secrets) and ${relative(ROOT, DEPLOYMENT_PATH)} (public)`);
   writeSecrets({
     ADMIN_SECRET: keys.admin.secret(),
     OPERATOR_SECRET: keys.operator.secret(),

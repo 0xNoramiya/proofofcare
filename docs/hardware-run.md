@@ -26,14 +26,14 @@ make e2e          # terminal 2: a virtual NFC card, then a virtual USB key, thro
 ## 2. YubiKey on a desktop
 
 1. Keep `make dev` running.
-2. Plug the key into the same computer and open **http://localhost:8787** in Chrome or Edge. `localhost` is a secure context, so WebAuthn works without HTTPS. The RP ID is `localhost`.
+2. Plug the key into the same computer and open **http://localhost:8787/#/visit** in Chrome or Edge. The tag at the top must say **Stellar testnet**. If it says **Sample data**, you are in the simulation that the public page's **Open app** button opens, and nothing reaches the contract. **Live console** in its footer leads back. `localhost` is a secure context, so WebAuthn works without HTTPS. The RP ID is `localhost`.
    - On Windows with WSL2: run `make dev` inside WSL and open the address in the Windows browser. WSL2 forwards `localhost` to Windows, and the browser reaches the key through Windows. WSL itself cannot see USB keys, so a browser inside WSL would not find it.
-3. **Enroll / Daftarkan**, then **Enroll a new card**. The browser or operating system shows a security key prompt. Touch the key when it blinks. The page shows **Enrolled as Patient X** with the enroll transaction.
-4. **Visit / Kunjungan**, select that patient, keep the service "TB treatment-support visit", click **Tap patient card**, touch the key. The page shows **Paid** with the upfront share (70% of the rupiah tariff in TUSD), the share held for the audit window, whether the visit was drawn for audit, the kader balance before and after, and the transaction.
+3. **Enroll**, then **Enroll a new card**. The browser or operating system shows a security key prompt. Touch the key when it blinks. The page shows **Enrolled as Patient X** with the enroll transaction.
+4. **Visit**, select that patient, click **Tap patient card**, touch the key. The page shows **Paid** with the upfront share (70% of the rupiah tariff in TUSD), the share held for the audit window, whether the visit was drawn for audit, the kader balance before and after, and the transaction.
 5. **Replay this signature**. Expected: **Rejected: NonceUsed (#3)** with the failed transaction.
-6. **Payouts / Pembayaran**. If the visit was drawn, click **Patient taps for the auditor** and touch the key again within the 120-second window. Expected: **Audit passed: released ...**. If it was not drawn, wait for the window to end and click **Settle**. Expected: **Released ... to the kader**.
-7. **Outcomes / Hasil**, click **Cured** for that patient. Expected: **Bonus paid: ...**.
-8. Caregiver delegation. **Enroll / Daftarkan**, then **Enroll with a caregiver's card**, and touch the key: here the key plays the caregiver's card. The page shows **Enrolled as Patient Y** with the patient's account and the caregiver's card account. Then repeat steps 4 to 6 for Patient Y: the patient is marked "caregiver's card", and the same key taps for the visit and, if drawn, for the audit.
+6. **Payouts**. If the visit was drawn, click **Patient taps for the auditor** and touch the key again within the 120-second window. Expected: **Audit passed: released ...**. If it was not drawn, wait for the window to end and click **Settle**. Expected: **Released ... to the kader**.
+7. **Outcomes**, click **Cured** for that patient, then **Confirm outcome**. Expected: **Bonus paid: ...**.
+8. Caregiver delegation. **Enroll**, then **Enroll with a caregiver's card**, and touch the key: here the key plays the caregiver's card. The page shows **Enrolled as Patient Y** with the patient's account and the caregiver's card account. Then repeat steps 4 to 6 for Patient Y: the patient is marked "caregiver's card", and the same key taps for the visit and, if drawn, for the audit.
 
 A patient can have one paid visit per UTC day (`DailyLimit`). To repeat the run on the same day, enroll the key again as a new patient.
 
@@ -65,7 +65,7 @@ adb reverse tcp:8787 tcp:8787           # phone's localhost:8787 now reaches the
 ### Enroll, visit, replay
 
 1. Plug the YubiKey into the phone's USB-C port.
-2. In Chrome on the phone, open **http://localhost:8787**. You should see the program contract in the footer.
+2. In Chrome on the phone, open **http://localhost:8787/#/visit**. The tag at the top must say **Stellar testnet**. The **Program** tab shows the program contract.
 3. Follow steps 3 to 8 of run 2. When Android shows the security key sheet, choose the USB security key option if it asks, then touch the key.
 
 ## 4. Record the result
@@ -85,7 +85,7 @@ Each hash opens at `https://stellar.expert/explorer/testnet/tx/<hash>`. Check th
 |---------|---------------|
 | No security key option in the prompt | The request asked for user verification or a resident key. This app sets both to "discouraged". If you changed `web/src/card.ts`, revert it. |
 | The prompt asks for a PIN | The key has a FIDO2 PIN set. Enter it. The contract only requires the touch (user presence), so the PIN does not change the result. |
-| "WebAuthn unavailable" banner | The page is not a secure context. Open exactly `http://localhost:8787`, not the computer's IP address. |
+| "Card access is unavailable" banner | The page is not a secure context. Open exactly `http://localhost:8787/#/visit`, not the computer's IP address. |
 | `BadRpId (#4)` | The contract was deployed for a different RP ID. Run `make setup` again with the RP_ID the browser uses, then restart `make dev`. |
 | `OriginMismatch` | `ORIGIN` in `.env` differs from the address bar. Make them identical, including the port. |
 | `PatientNotEnrolled (#2)` after a re-run of setup | Each setup deploys a new program. Enroll the key again. |

@@ -5,10 +5,21 @@ import { fileURLToPath } from "node:url";
 import { Keypair } from "@stellar/stellar-sdk";
 
 export const ROOT = fileURLToPath(new URL("../../", import.meta.url));
-export const ENV_PATH = join(ROOT, ".env");
-export const DEPLOYMENT_PATH = join(ROOT, "deployments", "testnet.json");
-export const PATIENTS_PATH = join(ROOT, "app", "data", "patients.json");
-export const VISITS_PATH = join(ROOT, "app", "data", "visits.json");
+
+/**
+ * DEPLOYMENT=hosted selects the public console's own contracts, keys and
+ * records, because its cards are bound to another RP ID. Unset is the local one.
+ */
+const NAME = process.env.DEPLOYMENT || "testnet";
+if (NAME !== "testnet" && NAME !== "hosted") {
+  throw new Error(`DEPLOYMENT must be "hosted" or unset, got "${NAME}"`);
+}
+const HOSTED = NAME === "hosted";
+export const ENV_PATH = join(ROOT, HOSTED ? ".env.hosted" : ".env");
+export const DEPLOYMENT_PATH = join(ROOT, "deployments", `${NAME}.json`);
+const DATA_DIR = process.env.DATA_DIR || join(ROOT, "app", "data", HOSTED ? "hosted" : "");
+export const PATIENTS_PATH = join(DATA_DIR, "patients.json");
+export const VISITS_PATH = join(DATA_DIR, "visits.json");
 const WASM_DIR = join(ROOT, "target", "wasm32v1-none", "release");
 export const WASM_PATH = join(WASM_DIR, "care_program.wasm");
 export const ORACLE_WASM_PATH = join(WASM_DIR, "fx_oracle.wasm");
@@ -55,6 +66,13 @@ export function settings(): Settings {
     rpId: process.env.RP_ID ?? "localhost",
     origin: process.env.ORIGIN ?? `http://localhost:${port}`,
   };
+}
+
+/** A whole number above zero from the environment, or the default. */
+export function positiveFromEnv(name: string, fallback: number): number {
+  const value = Number(process.env[name] || fallback);
+  if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${name} must be a whole number above zero`);
+  return value;
 }
 
 export function keypairFromEnv(name: SecretName): Keypair {

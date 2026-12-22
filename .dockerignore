@@ -1,0 +1,14 @@
+# Nothing enters the image unless it is listed here, so keys and local records cannot.
+*
+!package.json
+!package-lock.json
+!tsconfig.base.json
+!app/package.json
+!app/src
+!deployments/*.json
+!web
+web/node_modules
+web/dist
+web/e2e
+web/screenshots
+**/.env*

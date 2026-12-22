@@ -58,11 +58,11 @@ export async function ozApi<T>(relayer: Pick<OzRelayer, "url" | "apiKey">, metho
 }
 
 export class OzRelayerError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
     super(`OpenZeppelin Relayer HTTP ${status}: ${message}`);
+    this.status = status;
   }
 }
 

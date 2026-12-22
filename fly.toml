@@ -1,0 +1,38 @@
+# The public console on Fly (docs/deploy.md). Secrets are set with `fly secrets`, never here.
+app = "proofofcare"
+primary_region = "sin"
+
+[build.args]
+  PUBLIC_SITE_ORIGIN = "https://proofofcare.fly.dev"
+
+[env]
+  DEPLOYMENT = "hosted"
+  RP_ID = "proofofcare.fly.dev"
+  ORIGIN = "https://proofofcare.fly.dev"
+  HOST = "0.0.0.0"
+  PORT = "8787"
+  DATA_DIR = "/data"
+
+# Patient and visit lists. A volume belongs to one machine, and so do the
+# visits waiting for a tap, which are in memory: run exactly one machine.
+[mounts]
+  source = "data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8787
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "30s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

@@ -168,7 +168,11 @@ What remains:
 
 ### F-11 Console server (Informational, development tool)
 
-The Hono server has no authentication. It uses the enrollment desk, operator, relayer, auditor and clinician keys from `.env`, and never reads the admin key. In this local setup the admin key still sits in the same `.env`; in a deployment it would stay with the program holder. The server binds to `127.0.0.1` by default. Setting `HOST=0.0.0.0` would let anyone on the network enroll cards, fail audits and attest outcomes, but not register a kader, auditor or clinician. In a deployment each role signs on its own device: the auditor's and clinician's keys never sit next to the relayer.
+The Hono server has no authentication. It uses the enrollment desk, operator, relayer, auditor and clinician keys from `.env`, and never reads the admin key. In this local setup the admin key still sits in the same `.env`; in a deployment it would stay with the program holder. The server binds to `127.0.0.1` by default. With `HOST=0.0.0.0`, anyone who reaches it can enroll cards, fail audits and attest outcomes, but not register a kader, auditor or clinician.
+
+That is also true of a console hosted as in [deploy.md](deploy.md). It holds test tokens only, gets the five keys it uses and not the admin's, issuer's or kaders', and has its own contracts. On a public origin it limits requests per address and transactions per day, and it sends transactions one at a time, because concurrent requests would reuse the relayer's sequence number and overwrite each other's list entries. The limits slow abuse down; many addresses get around them.
+
+In a real program each role signs on its own device: the auditor's and clinician's keys never sit next to the relayer.
 
 ### F-12 Storage growth (Informational)
 
@@ -260,7 +264,7 @@ RISC Zero's advisories GHSA-g6qg-9j8p-7j87 (November 2026) and GHSA-2hwm-f3w3-mq
 ## Off-chain notes
 
 - `make offramp` signs the test anchor's SEP-10 challenge with the kader's key only after `WebAuth.readChallengeTx` has checked it: signed by the anchor's `SIGNING_KEY` from its stellar.toml, for this account, home domain and web auth domain, with sequence number 0 and only manage-data operations. A signed challenge therefore cannot be submitted as a payment. The JWT is kept in memory and not written to disk. The anchor's form gets fictional details (`kader@example.com`).
-- `.env` is written with mode 0600 and is gitignored. `deployments/testnet.json` holds public values only. The scripts never print secrets.
+- `.env` and `.env.hosted` are written with mode 0600 and are gitignored. `deployments/testnet.json` and `deployments/hosted.json` hold public values only. The scripts never print secrets.
 - Error names are decoded from the deployed contract's own spec (`spec.errorCases()`), not from a hand-maintained table, so they cannot drift from the Rust enum.
 - `derToCompactLowS` range-checks r and s (0 < x < n) and always outputs low-S.
 - The server reads the audit draw from the transaction's `visit_paid` event, not from a return value.

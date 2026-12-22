@@ -38,12 +38,13 @@ export interface DecodedError {
 
 /** Failure carrying the transaction hash, when one reached the network. */
 export class TxError extends Error {
-  constructor(
-    message: string,
-    readonly hash?: string,
-    readonly decoded?: DecodedError,
-  ) {
+  readonly hash?: string;
+  readonly decoded?: DecodedError;
+
+  constructor(message: string, hash?: string, decoded?: DecodedError) {
     super(message);
+    this.hash = hash;
+    this.decoded = decoded;
     this.name = "TxError";
   }
 }

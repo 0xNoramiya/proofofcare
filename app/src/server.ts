@@ -15,21 +15,25 @@
 // visits and audits go through record_visit_for and pass_audit_for, which the
 // account authorizes by delegating to the caregiver's card (CAP-71).
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { serve } from "@hono/node-server";
+import { getConnInfo } from "@hono/node-server/conninfo";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import {
   PATIENTS_PATH,
   VISITS_PATH,
   WEB_DIST,
   keypairFromEnv,
   loadEnv,
+  positiveFromEnv,
   readDeployment,
   settings,
 } from "./config.ts";
 import { beginDelegated, deployCardAccount, deployPatientAccount, type PendingDelegatedCall } from "./delegation.ts";
+import { dailyBudget, queue, rateLimit } from "./limits.ts";
 import { grantAddress, scanGrantDeposits, totalsByGrant, type GrantDeposit } from "./grants.ts";
 import { ozRelayerFromFile, submitSponsored } from "./ozrelayer.ts";
 import { callAsAccount, ed25519Signer } from "./smartaccount.ts";
@@ -164,7 +168,9 @@ function load<T>(path: string): T[] {
 function save<T>(path: string, entries: T[]): void {
   mkdirSync(dirname(path), { recursive: true });
   const file: LocalFile<T> = { contractId: programId, entries };
-  writeFileSync(path, `${JSON.stringify(file, null, 2)}\n`);
+  // Renamed into place, so a restart while writing cannot leave half a file.
+  writeFileSync(`${path}.tmp`, `${JSON.stringify(file, null, 2)}\n`);
+  renameSync(`${path}.tmp`, path);
 }
 
 const loadPatients = () => load<PatientEntry>(PATIENTS_PATH);
@@ -457,6 +463,47 @@ app.get("/api/config", async (c) => {
     },
   });
 });
+
+// On a public address anyone can press every button, and all of them share the
+// relayer's XLM and the program's TUSD. A local console has no limits.
+const isPublic = !["localhost", "127.0.0.1"].includes(new URL(config.origin).hostname);
+const MINUTES_10 = 10 * 60 * 1000;
+const allowRead = rateLimit(300, MINUTES_10);
+const allowWrite = rateLimit(60, MINUTES_10);
+const allowWriteToday = rateLimit(120, 24 * 60 * 60 * 1000);
+const transactions = dailyBudget(positiveFromEnv("DAILY_TRANSACTIONS", 300));
+
+/** The visitor's address. Fly's proxy sets its header itself; elsewhere the header could be forged. */
+function visitor(c: Context): string {
+  return (process.env.FLY_APP_NAME && c.req.header("fly-client-ip")) || getConnInfo(c).remote.address || "unknown";
+}
+
+const smallBody = bodyLimit({
+  maxSize: 64 * 1024,
+  onError: (c) => c.json({ error: { name: "BodyTooLarge", message: "The request is too large." } }, 413),
+});
+app.use("/api/*", smallBody, async (c, next) => {
+  const who = visitor(c);
+  if (isPublic && !(c.req.method === "GET" ? allowRead(who) : allowWrite(who) && allowWriteToday(who))) {
+    return c.json({ error: { name: "TooManyRequests", message: "Too many requests from this address." } }, 429);
+  }
+  await next();
+});
+
+// These send transactions from shared accounts and rewrite the local lists, so
+// they run one at a time: two at once would reuse a sequence number, or save
+// over each other's entry.
+const oneAtATime = queue();
+for (const path of ["enroll", "visit/submit", "visit/replay", "audit/pass", "audit/fail", "settle", "outcome"]) {
+  app.use(`/api/${path}`, async (c, next) => {
+    if (isPublic && !transactions.left()) {
+      return c.json({ error: { name: "DailyBudget", message: "This site has sent all its transactions for today." } }, 429);
+    }
+    await oneAtATime(next);
+    // A malformed request is refused before anything is sent.
+    if (c.res.status !== 400) transactions.spend();
+  });
+}
 
 app.post("/api/enroll", async (c) => {
   const body = await jsonBody(c);
@@ -845,9 +892,12 @@ app.post("/api/settle", async (c) => {
 
 // ------------------------------------------------------------------ outcomes
 
+/** Each patient costs two contract reads, so the list stops at the latest ones. */
+const OUTCOME_ROWS = 50;
+
 app.get("/api/outcomes", async (c) => {
   const rows = await Promise.all(
-    loadPatients().map(async (p) => {
+    loadPatients().slice(-OUTCOME_ROWS).map(async (p) => {
       const patient = Buffer.from(fromHex(p.handle));
       const [visits, outcome] = await Promise.all([
         relayProgram.visits({ patient, kader }),
@@ -893,7 +943,7 @@ if (!existsSync(WEB_DIST)) {
 
 const host = process.env.HOST ?? "127.0.0.1";
 serve({ fetch: app.fetch, port: config.port, hostname: host }, () => {
-  console.log(`Proof of Care console on http://${host}:${config.port}`);
+  console.log(`Proof of Care console on ${config.origin}/#/visit (public page and sample data: ${config.origin})`);
   console.log(`  RP_ID=${config.rpId} ORIGIN=${config.origin}`);
   console.log(`  care_program ${programId}`);
   console.log(`  fx_oracle    ${deployment.fxOracle.contractId}`);
@@ -902,6 +952,6 @@ serve({ fetch: app.fetch, port: config.port, hostname: host }, () => {
   refreshGrants().catch((err: unknown) => console.warn(`warning: reading grant deposits failed: ${String(err)}`));
   if (config.rpId === "localhost") {
     console.log(`  Phone (USB or wireless debugging): adb reverse tcp:${config.port} tcp:${config.port}`);
-    console.log(`  then open http://localhost:${config.port} in Chrome on the phone.`);
+    console.log(`  then open http://localhost:${config.port}/#/visit in Chrome on the phone.`);
   }
 });

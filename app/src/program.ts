@@ -2,8 +2,9 @@
 
 export const TOKEN_CODE = "TUSD";
 export const TOKEN_DECIMALS = 7;
+export const ONE_TUSD = 10n ** BigInt(TOKEN_DECIMALS);
 /** 1000 TUSD minted into the program at setup. */
-export const PROGRAM_FUNDING = 10_000_000_000n;
+export const PROGRAM_FUNDING = 1000n * ONE_TUSD;
 /** Service codes carried in the signed Visit. */
 export const SERVICE_TB_VISIT = 1;
 /** Treatment outcome codes the contract accepts (WHO TB outcome definitions). */
