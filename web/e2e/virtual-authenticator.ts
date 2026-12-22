@@ -54,7 +54,16 @@ async function runFlow(browser: Browser, transport: Transport, screenshots: bool
   const context = await browser.newContext({ ...devices[profile.device], baseURL: BASE_URL });
   const page = await context.newPage();
   const shot = async (name: string) => {
-    if (screenshots && process.env.E2E_SCREENSHOTS !== "0") await page.screenshot({ path: `${SHOTS}${name}.png`, fullPage: true });
+    if (!screenshots || process.env.E2E_SCREENSHOTS === "0") return;
+    // Taller than the screen, but without the phone menu, which is fixed to
+    // the bottom of the screen and would cover the middle of the picture.
+    const { width, height } = await page.evaluate(() => document.body.getBoundingClientRect());
+    await page.screenshot({
+      path: `${SHOTS}${name}.png`,
+      fullPage: true,
+      clip: { x: 0, y: 0, width, height: Math.min(height, 1000) },
+      style: profile.device === "Desktop Chrome" ? "" : ".desk-nav { visibility: hidden !important; }",
+    });
   };
 
   const cdp = await context.newCDPSession(page);
