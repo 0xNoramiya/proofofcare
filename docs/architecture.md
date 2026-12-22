@@ -55,13 +55,16 @@ Every visit pays 70% immediately. The program protects the remaining 30% from su
 
 The audit challenge covers a different statement containing the visit nonce and auditor. A visit tap cannot pass an audit. Expiry alone moves no funds. The testnet window and selection rate let a reviewer see both paths within minutes.
 
-**Clinical outcome.** A registered clinician can attest `1` (cured) or `2` (treatment completed). The policy pays a one-time Rp 100,000 equivalent after at least one paid visit by the named worker. The contract checks the direct card record in `attest_outcome`. A caregiver-only enrollment cannot receive this bonus, even if the console lists its visits. The clinician's judgment is trusted.
+**Clinical outcome.** A registered clinician can attest `1` (cured) or `2` (treatment completed). The policy pays a one-time Rp 100,000 equivalent after at least one paid visit by the named worker. The patient can be enrolled with a card or through a caregiver. The clinician's judgment is trusted.
+
+**End of the program.** The policy names a donor and an end date. From that date the donor can call `withdraw_unspent` to receive the balance that is not held for a visit. Before it, the call fails with `ProgramNotEnded`.
 
 ## Who can authorize a call
 
 | Authority | Implementation and scope |
 | --- | --- |
-| Program holder | The [OpenZeppelin smart account](../app/src/smartaccount.ts) uses Smart Account Kit's build and Ed25519 verifier. Its default rule has one signer. The holder registers roles, manages rules and can change caregivers. |
+| Program holder | The [OpenZeppelin smart account](../app/src/smartaccount.ts) uses Smart Account Kit's build and Ed25519 verifier. Its default rule has one signer. The holder registers and removes staff, revokes lost cards, manages rules and can change caregivers. |
+| Donor | An address fixed at deployment. It can withdraw unspent funds after the end date and has no other role. |
 | Enrollment desk | A second Ed25519 signer uses a rule scoped to this program. [`function_allowlist`](../contracts/function_allowlist/src/lib.rs) requires all signers of the rule and permits only `enroll` and `enroll_account`. Setup sets expiry in ledgers, nominally 30 days locally. |
 | Caregiver | The [patient account](../contracts/patient_account/src/lib.rs) accepts only `record_visit_for` and `pass_audit_for` on this program. It delegates to registered [card accounts](../contracts/card_account/src/lib.rs) using CAP-71 (Protocol 27). Each verifies a WebAuthn assertion over the authorization payload. |
 | Relayer | Signs and submits transactions. It has no payment role in the contract. An optional [OpenZeppelin Relayer](../app/src/ozrelayer.ts) pays fees by wrapping signed transactions in a fee bump. |
@@ -70,7 +73,7 @@ For a caregiver, the desk calls `enroll_account` instead of `enroll`. The [deleg
 
 ## Funding and withdrawal
 
-- **Grant deposits.** [Muxed contract addresses](../app/src/grants.ts) combine the program address with a grant ID (Protocol 30, `W...`). The token's `transfer` event carries `to_muxed_id`. The console totals the available events off-chain. The contract pools deposits and cannot assign a payout to a donor or refund unused funds.
+- **Grant deposits.** [Muxed contract addresses](../app/src/grants.ts) combine the program address with a grant ID (Protocol 30, `W...`). The token's `transfer` event carries `to_muxed_id`. The console totals the available events off-chain. The contract pools deposits, so it cannot assign a payout or a refund to one grant.
 - **Arc to Stellar.** The [CCTP client](../app/src/cctp.ts) names [`grant_receiver`](../contracts/grant_receiver/src/lib.rs) as both mint recipient and destination caller and encodes the grant address in hook data. A project test against Circle's then-deployed forwarder found it rejected `W...` recipients. The custom receiver verifies the recipient belongs to its program, calls Circle's MessageTransmitter and forwards only the amount minted in that call.
 - **Stellar to an anchor.** The [anchor client](../app/src/anchor.ts) discovers endpoints with SEP-1, checks and signs the SEP-10 challenge, starts a SEP-24 withdrawal and sends test USDC with the requested memo. The [script](../app/scripts/offramp.ts) supplies fictional form data. The test anchor simulates a USD payout. A licensed rupiah payout is still a proposal.
 

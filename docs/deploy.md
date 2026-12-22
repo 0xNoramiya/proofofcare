@@ -43,7 +43,7 @@ DEPLOYMENT=hosted npm run setup
 fly volumes create data --region sin --size 1
 ```
 
-3. Stage only the five operational keys and deploy a single machine. Keep the program holder, issuer and worker keys on the setup machine.
+3. Stage only the five operational keys and deploy a single machine. Keep the program holder, donor, issuer and worker keys on the setup machine.
 
 ```sh
 grep -E '^(OPERATOR|RELAYER|AUDITOR|CLINICIAN|ENROLLER)_SECRET=' .env.hosted | fly secrets import --stage
@@ -70,6 +70,7 @@ The hosted console pays fees directly through its testnet accounts. The optional
 
 - For a new version, run `fly deploy --ha=false`. Records on the volume survive. Request a new challenge for any interrupted visit. Use `fly logs` to diagnose startup failures.
 - After a testnet reset, desk expiry or depletion of the program, repeat hosted setup with the existing host settings, stage the five new secrets and deploy the new image. Keep the snapshot and keys from the same run. Enroll cards again.
+- To revoke a lost card or remove staff, run the [admin command](README.md#program-administration) on the setup machine with `DEPLOYMENT=hosted`.
 - To permanently retire your own demo, `fly apps destroy "$app_name"` removes the app and its volume. Verify the app name and preserve needed records first.
 
 ## Check the image locally

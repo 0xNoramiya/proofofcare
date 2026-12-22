@@ -12,6 +12,7 @@
 | `ORIGIN` | `http://localhost:$PORT` | Exact browser origin for signed assertions. Include the scheme and nonstandard port, without a trailing slash. |
 | `HOST`, `PORT` | `127.0.0.1`, `8787` | HTTP bind address. Keep the unauthenticated server on loopback for local use. |
 | `PROGRAM_TUSD` | `1000` | Whole test dollars minted to the program during setup. |
+| `PROGRAM_DAYS` | `365` | Days until the program ends and the donor can withdraw unspent funds. Stored on-chain at setup. |
 | `DESK_DAYS` | `30` | Desk lifetime in units of 17,280 ledgers. Actual elapsed time can vary. |
 | `USD_IDR_RATE` | ECB via Frankfurter | Override IDR per USD for setup or refresh. For example, `16500` is recorded as a manual rate. |
 | `DAILY_TRANSACTIONS` | `300` | Daily budget for selected public API operations. See [request limits](deploy.md#public-limits). |
@@ -26,7 +27,7 @@ Export the following in the shell **before** starting a process. [Configuration 
 
 ### Generated keys
 
-All keys are disposable. The [server](../app/src/server.ts) uses five of the nine generated identities. The public deployment needs only these five.
+All keys are disposable. The [server](../app/src/server.ts) uses five of the ten generated identities. The public deployment needs only these five.
 
 | Key | Use |
 | --- | --- |
@@ -36,7 +37,7 @@ All keys are disposable. The [server](../app/src/server.ts) uses five of the nin
 | `CLINICIAN_SECRET` | Attest a treatment outcome |
 | `ENROLLER_SECRET` | Sign under the restricted enrollment desk rule |
 
-Keep `ADMIN_SECRET` (default admin rule and deployment source), `ISSUER_SECRET` (TUSD issuer), `KADER_SECRET` and `KADER2_SECRET` (worker accounts) off the public server. Do not share environment files, local patient lists or proving inputs.
+Keep `ADMIN_SECRET` (default admin rule and deployment source), `ISSUER_SECRET` (TUSD issuer), `DONOR_SECRET` (withdraws unspent funds), `KADER_SECRET` and `KADER2_SECRET` (worker accounts) off the public server. Do not share environment files, local patient lists or proving inputs.
 
 ### Optional tools
 
@@ -58,9 +59,11 @@ Before repeating setup, remember that it replaces keys and the public snapshot. 
 | Wrong Rust version or missing Wasm target | Run `rustup toolchain install` inside the repository. Check `stellar --version` and [CLI requirements](README.md#local-checks). |
 | Missing setup, incompatible snapshot or `EnrollmentDeskRefused` | Check the selected deployment and matching key file. An expired or removed desk rule also blocks enrollment. For a fresh local deployment, run `make setup`, restart `make dev` and enroll again. |
 | Friendbot errors, HTTP 5xx or `TRY_AGAIN_LATER` | Setup retries funding and transaction submission retries temporary failures. Confirmation polls for up to 120 seconds. Check any returned hash before repeating a write. |
+| `preflight queue full; retry later` | The public RPC is busy. The app repeats the simulation for up to 7.5 seconds. If it still fails, try again. Nothing was sent. |
+| `Total fee ... exceeds the maximum uint32 value`, or fees of tens of XLM | Testnet's contract storage is above the network's target size (`soroban_state_target_size_bytes` in `stellar network settings --network testnet`), which multiplies rent. Uploading changed contract code can then cost more than one transaction may pay. Wait for the price to fall and repeat the command. The code in this repository is already on testnet, paid until about 21 January 2027, so setup does not pay for it again before then. Setup writes the new keys last, so a failed run keeps the old ones. |
 | Rate fetch failure, `StalePrice` or `PriceOutOfBounds` | The server tries to refresh during a visit challenge. Inspect the rate and service availability. Below roughly 10,000 IDR/USD a visit exceeds the cap. Use a disclosed manual rate if needed. |
 | `InsufficientFunds` | Subtract held shares from the token balance. Setup funds a fresh program. |
-| `PatientNotEnrolled` | Check the active program and enrollment type. Only a direct card enrollment supports outcome bonuses. |
+| `PatientNotEnrolled` | Check the active program and whether the holder revoked the card. |
 | `AuthorizationFailed` on a delegated visit | Use the caregiver credential registered for that patient. For origin and hardware issues see the [hardware checklist](hardware-run.md#troubleshooting). |
 | `BadBeacon` or `DailyLimit` | A UTC rollover requires a new challenge. A paid patient must wait until the next UTC day (07:00 WIB). |
 | `NotSettleable` after the countdown | Ledger time can lag wall time. Wait a few seconds and refresh the payout. |
@@ -82,7 +85,7 @@ Before repeating setup, remember that it replaces keys and the public snapshot. 
 | Code | Name | Meaning |
 |------|------|---------|
 | 1 | `KaderNotRegistered` | `visit.kader` (or the bonus kader) is not registered |
-| 2 | `PatientNotEnrolled` | No enrollment of the required kind for this handle |
+| 2 | `PatientNotEnrolled` | No enrollment of the required kind for this handle, or it was revoked |
 | 3 | `NonceUsed` | The visit nonce already has a payout record |
 | 4 | `BadRpId` | Short authenticator data or RP ID hash different from the deployed hash |
 | 5 | `UserNotPresent` | UP flag not set |
@@ -103,11 +106,12 @@ Before repeating setup, remember that it replaces keys and the public snapshot. 
 | 20 | `NotEligible` | The kader has fewer paid visits with this patient than the policy requires |
 | 21 | `PriceUnavailable` | The oracle has no price for the tariff currency, or the conversion failed |
 | 22 | `StalePrice` | The oracle price is older than the policy's `max_price_age`, or in the future |
-| 23 | `InvalidPolicy` | Constructor policy out of range (shares above 100%, zero window, negative bonus, non-positive visit cap) |
-| 24 | `InsufficientFunds` | Program balance minus held shares is below the amount due. Nothing is consumed |
+| 23 | `InvalidPolicy` | Constructor policy out of range (shares above 100%, zero window, negative bonus, non-positive visit cap, end date in the past) |
+| 24 | `InsufficientFunds` | Program balance minus held shares is below the amount due, or nothing is left to withdraw. Nothing is consumed |
 | 25 | `BeaconAlreadyPosted` | The operator already posted today's beacon |
 | 26 | `InvalidOutcome` | Outcome code is not 1 (cured) or 2 (treatment completed) |
 | 27 | `PriceOutOfBounds` | At the oracle's price the payment would exceed the policy's cap (`max_visit_payout`, `max_bonus_payout`). Nothing is consumed |
+| 28 | `ProgramNotEnded` | The donor tried to withdraw before the program's end date |
 
 An invalid signature aborts with a host error, decoded by the app as `InvalidSignature`.
 

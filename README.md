@@ -33,9 +33,9 @@ flowchart LR
 The [architecture notes](docs/architecture.md) show each call, the order of the checks and the settlement rules.
 
 <p align="center">
-  <a href="docs/screenshots/visit.png"><img src="docs/screenshots/visit.png" width="30%" alt="A worker selects Patient AC for a TB support visit at Rp 50,000"></a>
-  <a href="docs/screenshots/paid.png"><img src="docs/screenshots/paid.png" width="30%" alt="The receipt shows 1.9042437 TUSD paid, 0.8161045 held and an audit due"></a>
-  <a href="docs/screenshots/payouts.png"><img src="docs/screenshots/payouts.png" width="30%" alt="After a second tap, the audit passes and the worker receives 0.8161045 TUSD"></a>
+  <a href="docs/screenshots/visit.png"><img src="docs/screenshots/visit.png" width="30%" alt="A worker selects Patient F for a TB support visit at Rp 50,000"></a>
+  <a href="docs/screenshots/paid.png"><img src="docs/screenshots/paid.png" width="30%" alt="The receipt shows 1.8990775 TUSD paid, 0.8138904 held and an audit due"></a>
+  <a href="docs/screenshots/payouts.png"><img src="docs/screenshots/payouts.png" width="30%" alt="After a second tap, the audit passes and the worker receives 0.8138904 TUSD"></a>
 </p>
 
 These [console screenshots and receipts](docs/evidence.md#console-walkthrough) come from a testnet run with Chrome’s virtual NFC authenticator.
@@ -50,6 +50,7 @@ These [console screenshots and receipts](docs/evidence.md#console-walkthrough) c
 | Test card on the website | **Real transactions, simulated card.** The browser makes and keeps the key, so it proves no physical card |
 | Caregiver delegation | **Real** on testnet. The caregiver’s key was software or a virtual USB key |
 | Admin smart account, grant deposit addresses, sponsored fees | **Real** on testnet. Deposits share one pool. Fee sponsorship is an optional local service |
+| Card revocation, staff removal, return of unspent funds | **Real** on testnet, run from scripts. The console has no buttons for them |
 | Private batch | **Real** RISC Zero proof, verified on testnet. Software cards, run from a script |
 | USDC from Arc | **Real** Circle CCTP transfer between two testnets |
 | Withdrawal through an anchor | **Real protocol, simulated payout.** Uses Stellar’s test anchor |
@@ -60,7 +61,7 @@ These [console screenshots and receipts](docs/evidence.md#console-walkthrough) c
 
 ## Deployment on testnet
 
-**Contracts:** `care_program` for [local runs](https://stellar.expert/explorer/testnet/contract/CCXDXR5QIQP6M2JPW7RLF73WEZRGATUNGBF64J4MYKCC3NFVZAGEEZ5J) and for the [hosted console](https://stellar.expert/explorer/testnet/contract/CCOEMEXEAZQ3OVSQF7VZUIOYEK5YOGQEJIMFNUROZ24BBPJIBZGTBIMD). [All contract IDs and roles](docs/evidence.md#programs-and-roles).
+**Contracts:** `care_program` for [local runs](https://stellar.expert/explorer/testnet/contract/CCIPLBC3V6MZ7TTL4VBA6KDPAPQBVI43QE5YRPU54OY4QX64IQHEGTXR) and for the [hosted console](https://stellar.expert/explorer/testnet/contract/CBT7F3CCEI5TOP6ZHDA3L53SZQQRQDG4Z3EJY5DHOASHVXGA65LUAH2O). [All contract IDs and roles](docs/evidence.md#programs-and-roles).
 
 | What ran | Evidence |
 | --- | --- |
@@ -111,13 +112,15 @@ Open [the local demo](http://localhost:8787/#/demo). For a headless run, `make d
 | Retry until a visit escapes the audit | Calling contracts cannot see the draw, and both results cost the same to run |
 | Post a bad exchange rate | Old prices and payments above the cap are refused (`StalePrice`, `PriceOutOfBounds`) |
 | Use the enrollment key for other admin calls | The desk’s policy allows only enrollment (`FunctionNotAllowed`) |
+| Use a lost card, or stay on the payroll after leaving | The program holder revokes the card or removes the worker (`PatientNotEnrolled`, `KaderNotRegistered`) |
+| Withdraw donor funds early | Only the donor can withdraw, only after the end date, and never money held for a visit (`ProgramNotEnded`) |
 | Invent or repeat a private batch | The proof must match the worker, day and cards, and each card pays once a day (`InvalidProof`, `NullifierUsed`) |
 
-**Still open.** A valid signature does not prove that care took place. A worker who keeps a patient’s card can still sign, and an audit helps only if the auditor sees the patient hold it. The operator, auditors and clinicians are trusted. Lost patient cards and departed staff cannot be revoked yet, and unspent funds cannot be returned. The [security self-review](docs/security-notes.md) covers every finding. There has been no independent audit.
+**Still open.** A valid signature does not prove that care took place. A worker who keeps a patient’s card can still sign, and an audit helps only if the auditor sees the patient hold it. The operator, auditors and clinicians are trusted. A lost card works until the program holder revokes it. The donor and the end date are fixed at deployment. The [security self-review](docs/security-notes.md) covers every finding. There has been no independent audit.
 
 ## Privacy
 
-No names or ID numbers go on-chain. The ledger holds a random patient handle, the card’s public key and credential ID, payouts and staff addresses. Labels such as “Patient AC” stay in the console’s own records.
+No names or ID numbers go on-chain. The ledger holds a random patient handle, the card’s public key and credential ID, payouts and staff addresses. Labels such as “Patient F” stay in the console’s own records.
 
 Visits still publicly link a handle to a worker, a service and a time, and an outcome shows that the handle finished TB treatment. The [private batch](docs/architecture.md#private-batches) hides handles, cards and services. It still shows the worker, the day and the number of visits, and whoever runs the prover sees the taps.
 
@@ -132,7 +135,7 @@ A TB program holder, kader and local clinic staff described a flat monthly payme
 ## Roadmap: designed, not built
 
 1. **Hardware:** test a physical NFC card, and a caregiver’s visit with a real key.
-2. **Contract:** revoke lost patient cards and departed staff, return unspent grant funds to the donor, set a minimum payment and ask the patient to confirm an outcome.
+2. **Contract:** set a minimum payment, split the roles that can revoke a card, and ask the patient to confirm an outcome.
 3. **Privacy:** give each patient a new handle for every course of treatment.
 4. **Payout:** keep donor USDC in escrow and pay workers in rupiah through a licensed partner.
 5. **Pilot:** design a study with a TB program holder.

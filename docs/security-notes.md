@@ -16,7 +16,7 @@ The author read the implementation against the intended behavior, considered eac
 | Operator, auditor, clinician and randomness | [F-13 to F-16](#f-13-operator-trust) |
 | Caregiver authority | [F-17 to F-19](#f-17-caregiver-presence) |
 | Grants, sponsorship, CCTP and private batches | [F-20 to F-23](#f-20-pooled-grants) |
-| Resolved issues and regression tests | [R-01 to R-05](#resolved-issues) |
+| Resolved issues and regression tests | [R-01 to R-06](#resolved-issues) |
 
 ## Controls and tests
 
@@ -42,7 +42,7 @@ The [patient account tests](../contracts/patient_account/src/test.rs) cover the 
 
 The contract subtracts `Reserved` before spending on a visit or bonus. A hold can move from `Open` to `Released` or `Failed` once. Settlement requires ledger time strictly after the deadline. The [settlement table](architecture.md#pricing-and-settlement) describes who can act. Tests include `held_funds_are_not_spent_on_new_visits`, `split_payout_holds_the_rest_until_the_window_ends` and `an_expired_audit_returns_the_held_share_to_the_program`.
 
-The [oracle client](../contracts/care_program/src/oracle.rs) reads SEP-40 `lastprice` and `decimals`, checks freshness and uses checked `i128` operations with floor division. The constructor validates positive tariff and visit cap, nonnegative bonus and bonus cap, nonzero price age and window, and shares at most 10,000 basis points. Release builds enable overflow checks. See `constructor_rejects_shares_above_one_hundred_percent` and `constructor_rejects_a_zero_tariff`. Oracle, token decimal and balance reads precede payment effects. The token transfer follows the state updates. The design relies on Soroban's reentrancy restrictions.
+The [oracle client](../contracts/care_program/src/oracle.rs) reads SEP-40 `lastprice` and `decimals`, checks freshness and uses checked `i128` operations with floor division. The constructor validates positive tariff and visit cap, nonnegative bonus and bonus cap, nonzero price age and window, shares at most 10,000 basis points and an end date in the future. Release builds enable overflow checks. See `constructor_rejects_shares_above_one_hundred_percent` and `constructor_rejects_a_zero_tariff`. Oracle, token decimal and balance reads precede payment effects. The token transfer follows the state updates. The design relies on Soroban's reentrancy restrictions.
 
 The `DataKey` enum separates storage keys. The following are ledger-based extension targets for the demo policy, assuming 17,280 ledgers per day. See `record_visit_extends_ttls`.
 
@@ -62,11 +62,15 @@ The `DataKey` enum separates storage keys. The following are ledger-based extens
 
 ### F-02 Missing revocation
 
-**Medium, open.** There is no revocation for direct patient cards or deregistration for workers, auditors or clinicians. Lost credentials can still sign. Departed staff retain their roles. Consider admin-authorized `revoke_patient` and `remove_role` operations with events and enforcement at each use.
+**Medium, resolved in the contract.** The admin can call `revoke_patient`, `remove_kader`, `remove_auditor` and `remove_clinician`. Each emits an event and takes effect in the same ledger. A revoked card or patient account cannot sign visits or audits. The desk can enroll a replacement under the same handle, which keeps its daily limit, visit counts and one-time bonus. Shares held for a removed worker's past visits still settle. See `a_revoked_card_cannot_sign_and_its_replacement_keeps_the_handles_limits`, `a_revoked_patient_account_cannot_authorize_visits`, `removed_staff_lose_their_role_and_held_shares_still_settle` and `only_the_admin_revokes_and_removes`.
+
+Some limits remain. Only the program holder can revoke, using the [admin command](README.md#program-administration), so a lost card stays valid until the holder acts. The desk key cannot revoke, because a stolen one could then lock out every patient. The console enrolls a replacement card as a new patient. The operator is fixed at deployment.
 
 ### F-03 Locked funds
 
-**Medium, open.** The only outgoing payments are to workers. A failed audit releases the reserve into the pool. If a program ends, changes tokens or loses admin access, unused funds can remain locked. Consider a donor-controlled sweep after a defined end date.
+**Medium, resolved for the program contract.** Deployment fixes a donor address and an end date in the policy. From that date the donor alone can call `withdraw_unspent`, which sends the balance minus held shares. Shares still held settle as usual. If a late audit fails, the donor can collect the returned share with a second call. See `only_the_donor_withdraws_unspent_funds_and_only_after_the_end_date` and `a_held_share_that_fails_its_audit_after_the_end_goes_back_to_the_donor`.
+
+Neither value can change later, so a lost donor key still locks the funds. The program accepts visits after the end date while it has funds. One donor address stands for every grant in the pool (see [F-20](#f-20-pooled-grants)). [`care_batch`](../contracts/care_batch/src/lib.rs) and [`grant_receiver`](../contracts/grant_receiver/src/lib.rs) have no withdrawal.
 
 ### F-04 Public linkage
 
@@ -122,7 +126,7 @@ An incorrect fresh price affects payments. The upper caps limit overpayment and 
 
 ### F-15 Clinician trust
 
-**Medium, accepted.** A clinician can attest a false outcome for a directly enrolled patient and a registered worker with enough paid visits. The bonus is capped and payable once per patient. The contract does not require an audit to have passed. Consider a separate patient confirmation and a facility record check.
+**Medium, accepted.** A clinician can attest a false outcome for an enrolled patient and a registered worker with enough paid visits. Patients enrolled through a caregiver count too. The bonus is capped and payable once per patient. The contract does not require an audit to have passed. Consider a separate patient confirmation and a facility record check.
 
 ### F-16 Audit randomness
 
@@ -185,6 +189,10 @@ An intermediate version deployed on testnet used two-day temporary nonce markers
 The [November](https://github.com/risc0/risc0/security/advisories/GHSA-g6qg-9j8p-7j87) and [December 2026](https://github.com/risc0/risc0/security/advisories/GHSA-2hwm-f3w3-mqh4) RISC Zero advisories affected the trustworthiness of older proofs. The upstream verifier revision selected for the experiment bundled 3.0.0 parameters. Using them could allow payments to registered workers for false batches.
 
 [The build script](../app/scripts/zk.ts) checks out the [recorded revision](../deployments/zk-testnet.json), pins `ethnum` to 1.5.3 and substitutes [RISC Zero 3.2.0 parameters](../zk/verifier/parameters.json). The control root, BN254 control ID and verifying key come from `risc0-circuit-recursion` 4.2.0 and `risc0-groth16` 3.0.7. The script checks the deployed selector against `0x2f34b762`. The prover checks the seal selector as well. Keep the verifier, prover and guest version aligned.
+
+### R-06 Caregiver outcome bonus
+
+`attest_outcome` looked only for a direct card record. A patient enrolled through a caregiver failed with `PatientNotEnrolled`, so their worker could never receive the bonus. The console listed those patients under **Outcomes** all the same. The contract now accepts both kinds of enrollment. See `a_patient_enrolled_through_a_caregiver_earns_the_outcome_bonus_once`.
 
 ## Operational safeguards
 

@@ -48,7 +48,7 @@ make dev         # npm run dev
 
 Open [localhost:8787](http://localhost:8787/#/demo). Choose **Tap test card**, send the same signature again and follow the audit or settlement step. The guided visit uses a browser-generated key and real test tokens. Keep the same browser and origin for a second tap.
 
-For a manual visit, open [Enroll](http://localhost:8787/#/enroll), select **Use a test card** or [connect a USB key](hardware-run.md), then start a visit for the new patient. **Payouts** shows reserves and grant deposits. **Outcomes** lets the demo clinician attest an outcome for a direct enrollment. **Program** shows the active contracts.
+For a manual visit, open [Enroll](http://localhost:8787/#/enroll), select **Use a test card** or [connect a USB key](hardware-run.md), then start a visit for the new patient. **Payouts** shows reserves and grant deposits. **Outcomes** lets the demo clinician attest an outcome. **Program** shows the active contracts.
 
 `make dev` builds the site once and runs the [Hono server](../app/src/server.ts). Stop it before running setup again. After redeploying, restart it and enroll fresh credentials. The server ignores local lists belonging to an older program.
 
@@ -62,9 +62,24 @@ Allow about eight minutes, including the two-minute audit window. The [script](.
 
 - Check pricing and caps, reject a changed worker, pay a visit and reject its replay in simulation and on-chain.
 - Check the beacon, daily limit, audit outcomes, settlement and bonus eligibility.
-- Exercise caregiver delegation, grant deposits and admin rules. Try a separate Reflector EUR quote and, if configured, fee sponsorship.
+- Exercise caregiver delegation, grant deposits and admin rules.
+- Revoke a lost card and enroll its replacement, remove a worker, and return unspent funds to the donor.
+- Try a separate Reflector EUR quote and, if configured, fee sponsorship.
 
 Look for the summary and `DEMO PASSED`. A failed check or script error exits nonzero. `SKIP` can mean Reflector was unavailable, no delegated visit was drawn for audit or the optional relayer was absent. Addresses, exchange rates and audit selections vary. Compare the [recorded run](evidence.md#visit-and-audit) by outcome.
+
+### Program administration
+
+The console's keys can enroll patients but cannot remove anyone. The program holder and the donor use a separate command on the machine that ran setup. Prefix it with `DEPLOYMENT=hosted` for the public console's program.
+
+```sh
+npm run admin -- revoke-patient <handle>   # a lost card, by its 64-character handle
+npm run admin -- remove-kader <G...>       # also remove-auditor and remove-clinician
+npm run admin -- register-kader <G...>     # also register-auditor and register-clinician
+npm run admin -- withdraw-unspent          # the donor, after the program's end date
+```
+
+The console's `/api/patients` address lists each patient's label and handle.
 
 ## Web development
 

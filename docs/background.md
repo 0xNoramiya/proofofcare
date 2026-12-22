@@ -33,7 +33,7 @@ Related work includes Simprints for biometric identification, M-TIBA for health 
 These are proposals. The repository does not implement them.
 
 - Test physical NFC and evaluate both card and USB workflows with users. Assess consent, lost cards, accessibility and the burden of a second tap.
-- Separate staff signing roles, revoke lost cards and departed staff, rotate patient handles per treatment episode and define a donor-controlled return of unspent funds.
+- Separate staff signing roles, agree who may revoke a lost card and how fast, and rotate patient handles per treatment episode.
 - Evaluate a minimum payment, longer audit windows, a lower sampling rate and stricter outcome evidence, including patient confirmation. The demo settings deliberately make review possible in minutes.
 - Assess a licensed partner for rupiah payouts with qualified local advisers. A proposed model would keep donor USDC in escrow and pay workers in rupiah. See [Bank Indonesia's statement on rupiah payments](https://www.bi.go.id/id/publikasi/ruang-media/news-release/pages/sp_232521.aspx) and [reporting on the OJK position](https://wartaekonomi.co.id/read585866/ojk-tegaskan-kripto-tak-bisa-jadi-alat-pembayaran-di-indonesia).
 - Design an evaluation with a program holder before making claims about payment speed, care quality or treatment outcomes.

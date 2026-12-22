@@ -15,9 +15,9 @@ Complete [testnet setup](README.md#testnet-setup) and keep `make dev` running. U
 3. Choose **Start a visit** or select that patient on **Visit**. Choose **Tap patient card** and touch the key. Check the amount paid, the held share, the audit decision and the transaction link.
 4. Choose **Replay this signature**. Expect `NonceUsed` (#3) and no second payment. Save the failed transaction.
 5. Open **Payouts and audits** and find the same label. For a selected visit, choose **Patient taps for the auditor** and touch the key before the 120-second deadline. For an unselected visit, wait for **Settle** to become available. Confirm the held amount was released. An expired audit returns that amount to the program on settlement.
-6. For the direct enrollment, open **Outcomes**, choose **Cured** for that fictional patient and select **Confirm outcome**. Check the one-time bonus.
+6. Open **Outcomes**, choose **Cured** for that fictional patient and select **Confirm outcome**. Check the one-time bonus.
 
-**Optional caregiver test.** Under **Enroll**, choose **Enroll with a caregiver’s card**. The key now represents the caregiver. Save the new patient and card account addresses. Repeat steps 3 to 5 with this credential. The delegated flow covers visits and audits only.
+**Optional caregiver test.** Under **Enroll**, choose **Enroll with a caregiver’s card**. The key now represents the caregiver. Save the new patient and card account addresses. Repeat steps 3 to 5 with this credential. The caregiver taps for visits and audits. Step 6 works for this patient too.
 
 Each patient handle can receive one paid visit per UTC day. To repeat the test today, enroll a fresh fictional patient.
 

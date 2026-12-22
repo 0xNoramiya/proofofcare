@@ -8,6 +8,7 @@ Read the [project overview](README.md) for product scope and the [developer guid
 - `make test` runs contract and batch tests, TypeScript checks and Vitest. `make lint` checks both Rust workspaces for formatting and the root workspace with Clippy. Neither sends testnet transactions.
 - `make build` produces the contract Wasm files and `web/dist/`. Then run `cargo test -p care-program -- --ignored` for the Wasm-level audit cost test. [CI](.github/workflows/ci.yml) compares Wasm hashes and the guest image ID with the public records.
 - For UI work run [the local browser suite](docs/README.md#browser-tests). It uses a fake server only in tests. The connected suite, `make e2e`, requires `make dev`, sends transactions and replaces `docs/screenshots/*.png` unless `E2E_SCREENSHOTS=0`.
+- `npm run admin -- <action>` revokes a card, removes staff or returns unspent funds. It sends transactions. See [program administration](docs/README.md#program-administration).
 - `make check` is read-only against testnet. `make setup` and `make demo` always deploy fresh contracts and replace secrets in `.env` and the public `deployments/testnet.json`. Restart `make dev` and re-enroll after either. The headless demo includes setup.
 - [Optional integrations](docs/README.md#optional-integrations) each have their own state. Preserve the CCTP wallet and record across retries. Run nothing else heavy while proving.
 
@@ -20,11 +21,12 @@ Read the [project overview](README.md) for product scope and the [developer guid
 | `ADMIN_SECRET`, `ISSUER_SECRET`, `KADER_SECRET`, `KADER2_SECRET` | setup | Program holder, TUSD issuer and two worker accounts. The server does not use them |
 | `OPERATOR_SECRET` | setup | Posts the daily beacon and the USD/IDR rate |
 | `RELAYER_SECRET` | setup | Submits transactions and pays fees |
+| `DONOR_SECRET` | setup | Withdraws unspent funds after the program ends. The server does not use it |
 | `AUDITOR_SECRET`, `CLINICIAN_SECRET` | setup | Pass or fail audits. Attest outcomes |
 | `ENROLLER_SECRET` | setup | Enrollment desk key, limited to `enroll` and `enroll_account` |
 | `RP_ID`, `ORIGIN` | you | Default `localhost` and `http://localhost:$PORT`. Set `RP_ID` before setup because the contract stores its hash |
 | `HOST`, `PORT` | you | Default `127.0.0.1` and `8787` |
-| `PROGRAM_TUSD`, `DESK_DAYS`, `USD_IDR_RATE` | you | Setup funding (`1000`), desk key lifetime (`30`) and a manual rate instead of the ECB rate |
+| `PROGRAM_TUSD`, `PROGRAM_DAYS`, `DESK_DAYS`, `USD_IDR_RATE` | you | Setup funding (`1000`), program length (`365`), desk key lifetime (`30`) and a manual rate instead of the ECB rate |
 | `DAILY_TRANSACTIONS` | you | Daily transaction budget on a public origin (`300`) |
 | `DEPLOYMENT`, `DATA_DIR`, `STELLAR_RPC_URL` | you | Export these in the shell. They are read before `.env` |
 
@@ -44,24 +46,24 @@ Shortened sample. `...` marks omitted lines.
 ...
 [9/9] Writing .env (secrets) and deployments/testnet.json (public)
 ...
-[demo 1/11] Rupiah tariff, converted by the fx_oracle
+[demo 1/13] Rupiah tariff, converted by the fx_oracle
     PASS  quote converts the rupiah tariff at the posted rate: Rp 50.000 = 2.7203482 TUSD
 ...
-[demo 4/11] Visit: challenge with today's beacon, card signs, relayer submits
+[demo 4/13] Visit: challenge with today's beacon, card signs, relayer submits
     PASS  visit pays the upfront share at once: +1.9042437 TUSD (70% of 2.7203482 TUSD)
     PASS  the rest is held in the program: 0.8161045 TUSD reserved until the audit window ends
 ...
-[demo 5/11] Replaying the same signed payload
+[demo 5/13] Replaying the same signed payload
     PASS  replay is rejected in simulation: NonceUsed (#3)
 ...
-[demo 11/11] The program's admin: an OpenZeppelin smart account with context rules
+[demo 11/13] The program's admin: an OpenZeppelin smart account with context rules
 ...
 == Summary ==
 ...
 DEMO PASSED
 ```
 
-A passing run ends in `DEMO PASSED`. Expect 33 summary rows with the optional relayer in a full run, or 32 with its two checks replaced by one `SKIP`. A missing Reflector quote or no delegated audit draw can also produce `SKIP`. A failed check prints `FAIL` and ends in `DEMO FAILED` with exit code 1.
+A passing run ends in `DEMO PASSED`. Expect 39 summary rows with the optional relayer in a full run, or 38 with its two checks replaced by one `SKIP`. A missing Reflector quote or no delegated audit draw can also produce `SKIP`. A failed check prints `FAIL` and ends in `DEMO FAILED` with exit code 1.
 
 ## Troubleshooting
 
@@ -70,6 +72,7 @@ A passing run ends in `DEMO PASSED`. Expect 33 summary rows with the optional re
 | Wrong Rust version or missing Wasm target | Run `rustup toolchain install` in the repository |
 | Missing setup or `EnrollmentDeskRefused` | Run `make setup`, restart `make dev` and enroll again |
 | Friendbot errors or HTTP 5xx | The scripts retry. If one still fails, run `make check`, then repeat the command |
+| `Total fee ... exceeds the maximum uint32 value` | Testnet storage rent is far above normal. Wait and retry. A failed setup keeps the old keys |
 | `StalePrice` or a rate fetch failure | Check access to `api.frankfurter.dev`, or set `USD_IDR_RATE` |
 | `BadBeacon` or `DailyLimit` | The UTC day changed, or the patient was already paid today. Start a new visit, or enroll another patient |
 | `NotSettleable` after the countdown | Ledger time can lag. Wait a few seconds and retry |
