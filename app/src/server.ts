@@ -435,10 +435,34 @@ app.onError((err, c) => {
   return c.json({ error: { name: "Internal", message: err.message } }, 500);
 });
 
+// The two contract reads take over a second, and the rate changes once a day.
+// For display only: the contract reads the oracle itself when it pays.
+const PRICE_TTL = 5 * 60 * 1000;
+let shownPrice: { until: number; value: ReturnType<typeof readPrice> } | undefined;
+
+async function readPrice() {
+  const [quote, price] = await Promise.all([
+    relayProgram.quote(),
+    operatorOracle.lastprice({ asset: fiatAsset(policy.fiat) }),
+  ]);
+  return { total: quote.result.isOk() ? quote.result.unwrap() : undefined, price: price.result };
+}
+
+async function currentPrice() {
+  if (!shownPrice || shownPrice.until < Date.now()) shownPrice = { until: Date.now() + PRICE_TTL, value: readPrice() };
+  const reading = shownPrice;
+  try {
+    const shown = await reading.value;
+    if (shown.total === undefined && shownPrice === reading) shownPrice = undefined;
+    return shown;
+  } catch (e) {
+    if (shownPrice === reading) shownPrice = undefined;
+    throw e;
+  }
+}
+
 app.get("/api/config", async (c) => {
-  const quote = await relayProgram.quote();
-  const total = quote.result.isOk() ? quote.result.unwrap() : undefined;
-  const price = (await operatorOracle.lastprice({ asset: fiatAsset(policy.fiat) })).result;
+  const { total, price } = await currentPrice();
   return c.json({
     network: deployment.network,
     contractId: programId,
@@ -949,8 +973,24 @@ app.post("/api/outcome", async (c) => {
   });
 });
 
-app.use("/*", serveStatic({ root: WEB_DIST }));
-app.get("*", serveStatic({ root: WEB_DIST, path: "index.html" }));
+// Vite puts a hash of the content in the names under /assets, so those never change.
+app.use(
+  "/assets/*",
+  serveStatic({
+    root: WEB_DIST,
+    onFound: (_path, c) => c.header("Cache-Control", "public, max-age=31536000, immutable"),
+  }),
+);
+app.use(
+  "/*",
+  serveStatic({
+    root: WEB_DIST,
+    onFound: (path, c) => c.header("Cache-Control", path.endsWith(".html") ? "no-cache" : "public, max-age=86400"),
+  }),
+);
+// Every page is at "/", behind a "#". A mistyped address gets the home page, as a 404.
+const home = serveStatic({ root: WEB_DIST, path: "index.html", onFound: (_path, c) => c.status(404) });
+app.get("*", (c, next) => (/^\/api\/|\.\w+$/.test(c.req.path) ? next() : home(c, next)));
 
 if (!existsSync(WEB_DIST)) {
   console.warn("warning: web/dist not found; run `npm run build:web` (make dev does this).");
@@ -958,7 +998,7 @@ if (!existsSync(WEB_DIST)) {
 
 const host = process.env.HOST ?? "127.0.0.1";
 serve({ fetch: app.fetch, port: config.port, hostname: host }, () => {
-  console.log(`Proof of Care console on ${config.origin}/#/visit (public page and sample data: ${config.origin})`);
+  console.log(`Proof of Care console on ${config.origin}/#/visit (public page: ${config.origin})`);
   console.log(`  RP_ID=${config.rpId} ORIGIN=${config.origin}`);
   console.log(`  care_program ${programId}`);
   console.log(`  fx_oracle    ${deployment.fxOracle.contractId}`);
