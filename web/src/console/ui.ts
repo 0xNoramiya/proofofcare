@@ -83,8 +83,8 @@ export function errorBox(t: Translator, error: unknown, explorer?: string) {
   const name = e?.errorName ?? (error instanceof DOMException ? error.name : "");
   const messages: Record<string, string> = {
     NotAllowedError: t(
-      "The card prompt closed or timed out. Keep the card nearby and try again.",
-      "Permintaan kartu ditutup atau waktunya habis. Siapkan kartu lalu coba lagi.",
+      "The card prompt closed or timed out. Keep the card nearby and try again. If this card or key was never enrolled here, enroll it first.",
+      "Permintaan kartu ditutup atau waktunya habis. Siapkan kartu lalu coba lagi. Jika kartu atau kunci ini belum terdaftar di sini, daftarkan dahulu.",
     ),
     InvalidStateError: t(
       "This key is already registered. Use its existing entry.",

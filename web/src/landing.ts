@@ -109,7 +109,7 @@ export function landing(lang: Lang) {
   const demo = t("Try the demo", "Coba demo");
   const faq = t("FAQ", "Tanya jawab");
   const open = t("Open app", "Buka aplikasi");
-  const live = t("Live console", "Konsol langsung");
+  const sample = t("Sample app", "Aplikasi contoh");
   const actions = `<a href="#/demo" class="btn primary">${icon("play", 17)} ${demo}</a>`;
   const chapters = [
     [
@@ -148,7 +148,7 @@ export function landing(lang: Lang) {
     <nav id="menu" aria-label="${t("Main", "Utama")}">
       <a href="#how">${how}</a><a href="#field">${notes}</a><a href="#records">${records}</a><a href="#faq">${faq}</a>
     </nav>
-    <div class="head-actions">${language(lang)}<a class="btn primary small" href="#/app/visit">${open} ${icon("out", 17)}</a>
+    <div class="head-actions">${language(lang)}<a class="btn primary small" href="#/enroll">${open} ${icon("out", 17)}</a>
       <button type="button" class="menu-toggle" aria-label="Menu" aria-controls="menu" aria-expanded="false">${icon("menu", 26)}${icon("close", 26)}</button>
     </div>
    </div>
@@ -183,7 +183,7 @@ export function landing(lang: Lang) {
       <div class="card-print">
         <a href="#/demo" class="card-face"><span class="sr">${demo} · </span>${careCard(t)}</a>
         <div class="print-cta">${actions}<p>${t("Interactive simulation · No equipment needed", "Simulasi interaktif · Tanpa alat khusus")}</p>
-          <a href="#/visit" class="text-link">${t("Have a security key? Open the live console", "Punya kunci keamanan? Buka konsol langsung")} ${icon("arrow", 18)}</a></div>
+          <a href="#/enroll" class="text-link">${t("Have a security key? Use it in the live app", "Punya kunci keamanan? Pakai di aplikasi langsung")} ${icon("arrow", 18)}</a></div>
       </div>
     </section>
     <section id="field">
@@ -218,8 +218,8 @@ export function landing(lang: Lang) {
   <footer class="site-foot"><div class="wrap">
     ${brand}
     <a class="text-link" href="#/demo">${demo} ${icon("arrow", 18)}</a>
-    <a class="text-link" href="#/app/visit">${open} ${icon("out", 18)}</a>
-    <a class="text-link" href="#/visit">${live} ${icon("arrow", 18)}</a>
+    <a class="text-link" href="#/enroll">${open} ${icon("arrow", 18)}</a>
+    <a class="text-link" href="#/app/visit">${sample} ${icon("arrow", 18)}</a>
     <a class="text-link" href="${repository}" target="_blank" rel="noopener">GitHub ${icon("out", 18)}</a>
     <a class="text-link" href="#top">${t("Back to top", "Ke atas")} ${icon("up", 18)}</a>
   </div></footer>`;

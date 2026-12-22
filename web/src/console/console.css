@@ -280,6 +280,20 @@
 .visit-notice:not(:empty) {
   margin-bottom: 28px;
 }
+.sample-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-bottom: 24px;
+  padding: 10px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 15px;
+}
+.sample-note > span {
+  flex: 1 1 220px;
+}
 .empty {
   display: grid;
   text-align: center;

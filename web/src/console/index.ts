@@ -90,9 +90,9 @@ export async function renderConsole(root: HTMLElement, lang: Lang, path: string,
       "foot-links",
       local && a("#/demo", "text-link", t("Guided demo", "Panduan demo"), glyph("arrow", 16)),
       a(
-        local ? "#/visit" : "#/app/visit",
+        local ? "#/enroll" : "#/app/visit",
         "text-link",
-        local ? t("Live console", "Konsol langsung") : t("Open sample app", "Buka contoh"),
+        local ? t("Live app", "Aplikasi langsung") : t("Open sample app", "Buka contoh"),
         glyph("arrow", 16),
       ),
     ),
@@ -146,6 +146,19 @@ export async function renderConsole(root: HTMLElement, lang: Lang, path: string,
   updateNotice();
   window.addEventListener(VISIT_ENDED, updateNotice, { signal });
   const cardUnavailable = !ready && ["visit", "payouts", "enroll"].includes(page);
+  if (local)
+    main.append(
+      box(
+        "sample-note",
+        glyph("info", 19),
+        h(
+          "span",
+          {},
+          t("Sample app: taps are simulated and no key is read.", "Aplikasi contoh: tap disimulasikan dan kunci tidak dibaca."),
+        ),
+        a("#/enroll", "text-link", t("Use a real USB key or card", "Pakai kunci USB atau kartu asli"), glyph("arrow", 16)),
+      ),
+    );
   main.append(net, notice);
   if (cardUnavailable)
     main.append(
@@ -269,7 +282,7 @@ function program(ctx: Context) {
       "actions",
       local && reset,
       a(
-        local ? "#/visit" : "#/app/visit",
+        local ? "#/enroll" : "#/app/visit",
         "text-link",
         local
           ? t("Open testnet console", "Buka konsol testnet")

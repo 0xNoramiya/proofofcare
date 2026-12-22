@@ -2,7 +2,7 @@
 
 **No tap, no pay.** A community health worker (kader) is paid from a donor-funded Stellar contract only when the patient taps their own FIDO2 NFC card, or touches a USB security key, and its WebAuthn signature is verified on-chain. The tariff is set in rupiah and converted at an on-chain price. Part of each payment waits for a randomly drawn audit, and a clinician-attested treatment outcome pays a bonus.
 
-**Try it:** [proofofcare.fly.dev](https://proofofcare.fly.dev) has a guided demo and a sample app that need no equipment, and the [live console](https://proofofcare.fly.dev/#/visit), which records visits on Stellar testnet with a USB security key.
+**Try it:** [proofofcare.fly.dev](https://proofofcare.fly.dev) has a guided demo and a sample app that need no equipment. **Open app** is the [live console](https://proofofcare.fly.dev/#/enroll): enroll a USB security key there, then record visits on Stellar testnet with it.
 
 ## The problem, and who it is for
 

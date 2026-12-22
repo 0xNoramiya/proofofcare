@@ -85,8 +85,9 @@ async function test(browser: Browser, origin: string, size: string, width: numbe
     await page.locator("select[data-lang]:visible").blur();
     await snap("beranda");
     await setLanguage("en");
-    for (const place of [".print-cta", ".site-foot"]) {
-      assert.equal(await page.locator(`${place} a[href="#/visit"]`).count(), 1);
+    // "Open app" is the console that reads real keys; the sample says it does not.
+    for (const place of [".head-actions", ".print-cta", ".site-foot"]) {
+      assert.equal(await page.locator(`${place} a[href="#/enroll"]`).count(), 1);
     }
     await page.locator(".hero .primary").click();
     await heading("Make the first tap.");
@@ -121,6 +122,7 @@ async function test(browser: Browser, origin: string, size: string, width: numbe
     await snap("receipt");
     await page.getByRole("link", { name: "Explore the sample app" }).click();
     await heading("New visit");
+    await page.getByRole("link", { name: "Use a real USB key or card" }).waitFor();
     await snap("visit");
     const find = page.getByRole("searchbox");
     await find.fill("missing");
