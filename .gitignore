@@ -7,6 +7,9 @@ node_modules/
 dist/
 *.tsbuildinfo
 coverage/
+npm-debug.log*
+playwright-report/
+test-results/
 
 # Secrets and local state: never commit
 .env
