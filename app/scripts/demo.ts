@@ -109,8 +109,12 @@ function record(name: string, outcome: Outcome, detail: string): void {
   checks.push({ name, outcome, detail });
   console.log(`    ${outcome}  ${name}: ${detail}`);
 }
-const errText = (e: { name: string; code?: number } | undefined) =>
-  e ? `${e.name}${e.code === undefined ? "" : ` (#${e.code})`}` : "simulation succeeded";
+const errText = (e: { name: string; code?: number; detail?: string } | undefined) => {
+  if (!e) return "simulation succeeded";
+  // A network failure has no contract error name, so its own text is the only clue.
+  if (e.name === "Unknown") return `Unknown: ${e.detail?.replace(/\s+/g, " ").slice(0, 300)}`;
+  return `${e.name}${e.code === undefined ? "" : ` (#${e.code})`}`;
+};
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Decodes an error against a given contract's error names. */
 const decodeWith = (err: unknown, spec: contract.Spec) =>
